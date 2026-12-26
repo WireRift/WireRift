@@ -19,10 +19,10 @@ import (
 // SIGHUP reloads the token file at once, even before the next poll.
 func TestWatchTokenFileReloadsOnSIGHUP(t *testing.T) {
 	// A SIGHUP that lands before the watcher has registered would kill the test
-	// process (default action); keep it registered here for the whole test.
+	// process (default action), and so would the last one if it is delivered only
+	// after the test has returned. Keep it registered until the process exits.
 	guard := make(chan os.Signal, 16)
 	signal.Notify(guard, syscall.SIGHUP)
-	defer signal.Stop(guard)
 
 	file := filepath.Join(t.TempDir(), "tokens.json")
 	tf := &auth.TokenFile{}
