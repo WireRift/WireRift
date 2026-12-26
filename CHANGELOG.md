@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - A stream that both sides close at the same moment is released. Before, some of them stayed registered until the connection ended, and a session that collected 10,000 of them could not open new ones; a reader could also wait forever for the end of the data.
 - A connection that is busy in both directions is no longer cut after a minute when both sides give up a transfer at the same time.
+- Visitors no longer wait for a certificate renewal: the certificate that is still valid is served until the new one is there.
 
 ## [1.30.2] - 2026-12-26
 

@@ -114,6 +114,76 @@ func TestRenewDueKeepsServingOldCertWhenRenewalFails(t *testing.T) {
 	}
 }
 
+// While an order runs, visitors get the certificate that is still valid instead
+// of waiting for the order, whether the background check or a visitor started it.
+func TestVisitorsAreServedWhileARenewalRuns(t *testing.T) {
+	for _, starter := range []string{"background check", "visitor"} {
+		t.Run(starter, func(t *testing.T) {
+			m := newRenewalManager(t)
+			entered, release := make(chan struct{}, 8), make(chan struct{})
+			slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				entered <- struct{}{}
+				<-release
+				w.WriteHeader(http.StatusServiceUnavailable)
+			}))
+			defer slow.Close()
+			m.acme.directory.NewOrder = slow.URL
+
+			const host = "renew.test.local"
+			old := expiringCert(t, host, 3*24*time.Hour)
+			m.storeCert(host, old)
+			visit := func() {
+				t.Helper()
+				got := make(chan *tls.Certificate, 1)
+				go func() {
+					c, _ := m.GetCertificate(&tls.ClientHelloInfo{ServerName: host})
+					got <- c
+				}()
+				select {
+				case c := <-got:
+					if c != old {
+						t.Error("the visitor did not get the certificate that is still valid")
+					}
+				case <-time.After(5 * time.Second):
+					t.Error("the visitor waited for the ACME order")
+				}
+			}
+
+			if starter == "visitor" {
+				visit()
+			} else {
+				go m.renewDue(context.Background())
+			}
+			select {
+			case <-entered:
+			case <-time.After(5 * time.Second):
+				t.Error("no renewal was started")
+			}
+			visit()
+			close(release)
+
+			// The failed order leaves a back-off and the old certificate in place.
+			deadline := time.Now().Add(5 * time.Second)
+			for {
+				m.issueMu.Lock()
+				running := len(m.inflight)
+				m.issueMu.Unlock()
+				if _, backoff := m.retryAfter.Load(host); backoff && running == 0 {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("the renewal never finished")
+				}
+				time.Sleep(time.Millisecond)
+			}
+			visit()
+			if len(entered) != 0 {
+				t.Error("a second order was started during the back-off")
+			}
+		})
+	}
+}
+
 func TestCertificateNotAfter(t *testing.T) {
 	fallback := time.Now().Add(time.Hour)
 	if got := certificateNotAfter([]byte("not pem"), fallback); !got.Equal(fallback) {

@@ -287,6 +287,11 @@ func (m *Manager) GetCertificate(hello *tls.ClientHelloInfo) (*tls.Certificate, 
 		if certUsable(c) && !m.fallbackExpired(host) {
 			return c, nil
 		}
+		if m.acme != nil && !certUsable(c) && certNotExpired(c) {
+			// Due for renewal but still valid: nobody has to wait for the order.
+			m.renewInBackground(host, c)
+			return c, nil
+		}
 		m.dropCert(host)
 	}
 
@@ -417,18 +422,40 @@ func (m *Manager) renewDue(ctx context.Context) {
 		if _, err := m.normalizeHost(host); err != nil {
 			continue // no longer a host we serve
 		}
-		m.dropCert(host)
-		cert, err := m.issueCoalesced(ctx, host)
-		// A failed order leaves a retry time behind and may have produced a
-		// self-signed stand-in; the old certificate is still valid and better.
-		if _, backoff := m.retryAfter.Load(host); err != nil || backoff {
-			if err != nil {
-				slog.Warn("certificate renewal failed", "host", host, "error", err)
-			}
-			m.storeCert(host, old)
-			continue
+		m.renewHost(ctx, host, old)
+	}
+}
+
+// renewHost replaces old, which stays cached (and served) until the order is
+// done and for good if it fails.
+func (m *Manager) renewHost(ctx context.Context, host string, old *tls.Certificate) {
+	cert, err := m.issueCoalesced(ctx, host)
+	// A failed order leaves a retry time behind; the old certificate is still
+	// valid and better than a stand-in.
+	if _, backoff := m.retryAfter.Load(host); err != nil || backoff {
+		if err != nil {
+			slog.Warn("certificate renewal failed", "host", host, "error", err)
 		}
-		m.storeCert(host, cert)
+		m.storeCert(host, old)
+		return
+	}
+	m.storeCert(host, cert)
+}
+
+// renewInBackground starts a renewal of host unless one is running or a failed
+// one is backing off.
+func (m *Manager) renewInBackground(host string, old *tls.Certificate) {
+	if !m.acmeReady.Load() {
+		return
+	}
+	if until, ok := m.retryAfter.Load(host); ok && time.Now().Before(until.(time.Time)) {
+		return
+	}
+	m.issueMu.Lock()
+	_, running := m.inflight[host]
+	m.issueMu.Unlock()
+	if !running {
+		go m.renewHost(context.Background(), host, old)
 	}
 }
 
@@ -492,6 +519,11 @@ func (m *Manager) issueCertificate(ctx context.Context, host string) (*tls.Certi
 	// regenerated below.)
 	if m.acme != nil && err == nil && certNotExpired(cert) {
 		return cert, nil
+	}
+	if cached, ok := m.certs.Load(host); ok && m.acme != nil {
+		if c := cached.(*tls.Certificate); certNotExpired(c) {
+			return c, nil // being renewed (see renewHost), missing on disk
+		}
 	}
 
 	// Fallback: generate self-signed for development. When ACME is enabled this
