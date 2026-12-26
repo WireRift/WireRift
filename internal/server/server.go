@@ -488,6 +488,7 @@ func (s *Server) Start() error {
 	defer func() {
 		if !started {
 			s.lifecycle = lifecycleNew
+			s.restoreHeldFile()
 		}
 	}()
 
@@ -946,7 +947,8 @@ func (s *Server) accountTunnelCount(accountID string) int {
 }
 
 // allowTunnelRequest applies the account's tunnel-creation rate. The limiter is
-// keyed by account, so reconnecting does not hand out a fresh allowance. The
+// keyed by account, so reconnecting does not hand out a fresh allowance, and by
+// the account's own rate, so a changed rate applies to new connections. The
 // bootstrap account keeps the server default.
 func (s *Server) allowTunnelRequest(session *Session) bool {
 	account := session.Account
@@ -955,6 +957,7 @@ func (s *Server) allowTunnelRequest(session *Session) bool {
 	}
 	key := "tunnel:" + account.ID
 	if account.ID != auth.DevAccountID && account.RateLimit > 0 {
+		key += ":" + strconv.Itoa(account.RateLimit)
 		return s.rateLimiter.AllowWith(key, float64(account.RateLimit), account.RateLimit)
 	}
 	return s.rateLimiter.Allow(key)

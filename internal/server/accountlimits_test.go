@@ -282,3 +282,33 @@ func TestAddTunnelEnforcesAccountLimitUnderLock(t *testing.T) {
 		t.Fatalf("accepted %d tunnels, want exactly 2", got)
 	}
 }
+
+// A changed rate applies to connections made afterwards, in both directions and
+// back to the default; a reconnect alone gives no fresh allowance.
+func TestChangedAccountRateAppliesToNewSessions(t *testing.T) {
+	s := New(DefaultConfig(), nil)
+	granted := func(rate int) (n int) {
+		sess := &Session{ID: "s", Account: &auth.Account{ID: "acct_x", RateLimit: rate}}
+		for i := 0; i < 20; i++ {
+			if s.allowTunnelRequest(sess) {
+				n++
+			}
+		}
+		return
+	}
+	if n := granted(1); n != 1 {
+		t.Fatalf("rate 1: %d granted, want 1", n)
+	}
+	if n := granted(1); n != 0 {
+		t.Errorf("reconnecting gave %d more", n)
+	}
+	if n := granted(100); n != 20 {
+		t.Errorf("raised to 100: %d of 20 granted", n)
+	}
+	if n := granted(0); n != 20 {
+		t.Errorf("back to the default: %d of 20 granted", n)
+	}
+	if n := granted(2); n != 2 {
+		t.Errorf("lowered to 2: %d granted, want 2", n)
+	}
+}

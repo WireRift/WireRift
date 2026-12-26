@@ -143,3 +143,14 @@ func (s *Server) loadHeld() {
 		}
 	}
 }
+
+// restoreHeldFile puts back the reservations loadHeld took from the file, for a
+// server that failed to start: the next attempt is usually a new process.
+func (s *Server) restoreHeldFile() {
+	s.sweepHeld()
+	found := false
+	s.held.Range(func(_, _ any) bool { found = true; return false })
+	if found {
+		s.saveHeld()
+	}
+}

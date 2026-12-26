@@ -1,6 +1,7 @@
 package server
 
 import (
+	"net"
 	"os"
 	"path/filepath"
 	"testing"
@@ -207,5 +208,44 @@ func TestStaleTCPTeardownKeepsReplacement(t *testing.T) {
 	}
 	if _, ok := s.tcpPorts.Load(20001); ok {
 		t.Fatal("the owner's teardown must release the port")
+	}
+}
+
+// A start that fails (here: the HTTP port is still in use) must leave the
+// reservations for the next attempt, usually a new process.
+func TestFailedStartKeepsHeldNames(t *testing.T) {
+	busy, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer busy.Close()
+	cfg := DefaultConfig()
+	cfg.ControlAddr, cfg.HTTPAddr = "127.0.0.1:0", busy.Addr().String()
+	cfg.OfflineGrace = time.Minute
+	cfg.HeldFile = filepath.Join(t.TempDir(), "held.json")
+
+	if err := New(cfg, nil).Start(); err == nil {
+		t.Fatal("started on a busy port")
+	}
+	if _, err := os.Stat(cfg.HeldFile); !os.IsNotExist(err) {
+		t.Errorf("a failed start with nothing on hold wrote a held file: %v", err)
+	}
+
+	first := New(cfg, nil)
+	first.holdSubdomain("app", "acc1")
+	first.holdPort(20001, "acc2")
+	first.saveHeld()
+	for i := 0; i < 2; i++ { // the service manager keeps trying
+		if err := New(cfg, nil).Start(); err == nil {
+			t.Fatal("started on a busy port")
+		}
+	}
+	next := New(cfg, nil)
+	next.loadHeld()
+	if owner, held := next.heldBy("app"); !held || owner != "acc1" {
+		t.Errorf("subdomain after failed starts: %q, %v", owner, held)
+	}
+	if owner, held := next.heldPortBy(20001); !held || owner != "acc2" {
+		t.Errorf("port after failed starts: %q, %v", owner, held)
 	}
 }

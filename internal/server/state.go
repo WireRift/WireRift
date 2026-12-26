@@ -44,23 +44,31 @@ func (s *Server) saveState() {
 		st.Usage[k.(string)] = savedUsage{c.requests.Load(), c.bytesIn.Load(), c.bytesOut.Load()}
 		return true
 	})
+	if err := writeState(s.config.StateFile, st); err != nil {
+		s.persistenceErrors.Add(1)
+		s.logger.Warn("cannot save the dashboard history", "error", err)
+	}
+}
+
+func writeState(path string, st savedState) error {
 	data, err := json.Marshal(st)
 	if err != nil {
-		return
+		return err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(s.config.StateFile), ".state-*")
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".state-*")
 	if err != nil {
-		s.logger.Warn("cannot save the dashboard history", "error", err)
-		return
+		return err
 	}
 	defer os.Remove(tmp.Name())
 	_ = tmp.Chmod(0o600)
-	_, werr := tmp.Write(data)
-	if cerr := tmp.Close(); werr == nil && cerr == nil {
-		if err := os.Rename(tmp.Name(), s.config.StateFile); err != nil {
-			s.logger.Warn("cannot save the dashboard history", "error", err)
-		}
+	_, err = tmp.Write(data)
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
 	}
+	if err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
 }
 
 // loadState restores what saveState wrote. A missing or damaged file is ignored.
