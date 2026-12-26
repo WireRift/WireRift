@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+- Dashboard: a password session ends whenever the account's password changes, including a change made with `wirerift-server token passwd` and a sign-in with the old password that lands while the new one is being applied.
+- Token lifetimes too long to represent (for example `200000d`) are refused; they used to give a token that never expires.
+- A token revoked or created while the server is starting is noticed at the first check of the token file instead of at the next edit.
+
+### Fixed
+- Client: after a reconnect, tunnels that are already back serve visitors at once. Before, they waited until every other tunnel was re-created, many seconds when one was refused.
+- Client: closing it while a reconnect is dialing no longer takes up to 10 seconds.
+- Reloading the token file no longer hides accounts for a moment, which could sign dashboard users out.
+- A server start that fails (for example because a port is still in use) keeps the reserved subdomains and TCP ports for the next attempt.
+- A changed account rate limit applies to new connections right away.
+- Failed writes of `state.json` are logged and counted in `wirerift_persistence_errors_total`.
+- `POST /api/admin/tokens` answers with `Content-Type: application/json`.
+- `wirerift-backup create` refuses a tree that `restore` would reject (size and entry limits, unsafe names) instead of reporting success.
+- `wirerift-backup restore` accepts a `--target` with a trailing slash.
+
 ## [1.30.1] - 2026-11-22
 
 ### Security
