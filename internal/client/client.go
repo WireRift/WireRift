@@ -102,6 +102,10 @@ type Client struct {
 	// handed to the wrong callers.
 	openMu sync.Mutex
 
+	// opening is closed when the tunnel request in flight has been settled (nil:
+	// none in flight). findTunnelForStream waits on it.
+	opening atomic.Pointer[chan struct{}]
+
 	// exchangeSeq numbers the exchanges reported to Config.OnExchange.
 	exchangeSeq atomic.Uint64
 
@@ -304,19 +308,20 @@ const TLSScheme = "tls://"
 
 // dialServer connects to the control plane, using TLS when the address has the
 // tls:// prefix or Config.TLSConfig is set. WIRERIFT_TLS_CA may name a PEM file
-// with an extra CA to trust (for servers using a private certificate).
+// with an extra CA to trust (for servers using a private certificate). Close
+// interrupts it.
 func (c *Client) dialServer() (net.Conn, error) {
 	addr, useTLS := SplitServerAddr(c.config.ServerAddr)
 	useTLS = useTLS || c.config.TLSConfig != nil
 	dialer := &net.Dialer{Timeout: 10 * time.Second}
 	if !useTLS {
-		return dialer.Dial("tcp", addr)
+		return dialer.DialContext(c.ctx, "tcp", addr)
 	}
 	cfg, err := ControlTLSConfig(c.config.TLSConfig)
 	if err != nil {
 		return nil, err
 	}
-	return (&tls.Dialer{NetDialer: dialer, Config: cfg}).Dial("tcp", addr)
+	return (&tls.Dialer{NetDialer: dialer, Config: cfg}).DialContext(c.ctx, "tcp", addr)
 }
 
 // SplitServerAddr strips an optional tls:// scheme from a server address and
@@ -554,6 +559,12 @@ func (c *Client) TCP(localAddr string, port int, opts ...TCPOption) (*Tunnel, er
 func (c *Client) openTunnel(req *proto.TunnelRequest) (*Tunnel, error) {
 	c.openMu.Lock()
 	defer c.openMu.Unlock()
+	settled := make(chan struct{})
+	c.opening.Store(&settled)
+	defer func() {
+		c.opening.Store(nil)
+		close(settled)
+	}()
 
 	// EncodeJSONPayload cannot fail for TunnelRequest (simple JSON-serializable fields)
 	frame, _ := proto.EncodeJSONPayload(proto.FrameTunnelReq, proto.ControlStreamID, req)
@@ -820,10 +831,10 @@ func (c *Client) reconnectLoop() {
 				continue
 			}
 
-			// Re-create tunnels from previous session
-			c.recreateTunnels()
-
-			// Restart stream handler and heartbeat for new connection
+			// Restart stream handler and heartbeat for new connection. They must
+			// run before the tunnels are re-created: that can take many seconds
+			// (refused ones are retried), and the tunnels that are already back
+			// have visitors.
 			reconnectedMux := c.mux
 			c.wg.Add(2)
 			go func() {
@@ -834,6 +845,9 @@ func (c *Client) reconnectLoop() {
 				defer c.wg.Done()
 				c.heartbeatLoop(reconnectedMux)
 			}()
+
+			// Re-create tunnels from previous session
+			c.recreateTunnels()
 
 			interval = c.config.ReconnectInterval
 			c.logger.Info("tunnel restored", "session", c.SessionID())
@@ -1003,8 +1017,8 @@ func (c *Client) publishTunnelReplacement(oldKey string, current, replacement *T
 		c.tunnels.Delete(oldID)
 	}
 	// openTunnel temporarily registered the response object. Replace it with
-	// the stable handle originally returned to the caller.
-	c.tunnels.Delete(replacement.ID)
+	// the stable handle originally returned to the caller, in one step: visitors
+	// may already be looking the new ID up.
 	c.tunnels.Store(current.ID, current)
 	current.mu.Unlock()
 	return true
@@ -1318,10 +1332,17 @@ func (c *Client) handleTCPStream(stream *mux.Stream) {
 // findTunnelForStream finds the tunnel associated with a stream.
 func (c *Client) findTunnelForStream(stream *mux.Stream) *Tunnel {
 	tunnelID := stream.TunnelID()
-	if v, ok := c.tunnels.Load(tunnelID); ok {
-		return v.(*Tunnel)
+	opening := c.opening.Load() // before the lookup, so no tunnel is missed in between
+	v, ok := c.tunnels.Load(tunnelID)
+	if !ok && opening != nil {
+		// The server routes visitors to a tunnel before its response reaches us.
+		<-*opening
+		v, ok = c.tunnels.Load(tunnelID)
 	}
-	return nil
+	if !ok {
+		return nil
+	}
+	return v.(*Tunnel)
 }
 
 const unreachableText = "Local service unreachable: the tunnel is up, but nothing answered on the local port."
