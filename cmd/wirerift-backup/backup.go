@@ -21,6 +21,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -213,6 +214,7 @@ func collectSource(source string) ([]sourceEntry, error) {
 		return nil, fmt.Errorf("resolve source: %w", err)
 	}
 	var entries []sourceEntry
+	var totalSize int64
 	err = filepath.Walk(rootAbs, func(name string, info os.FileInfo, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -233,6 +235,20 @@ func collectSource(source string) ([]sourceEntry, error) {
 		}
 		if !info.IsDir() && !info.Mode().IsRegular() {
 			return fmt.Errorf("source contains unsupported file %q", rel)
+		}
+		// Refuse what restore would reject: a backup that cannot be restored
+		// must not be reported as created.
+		if name, err := safeArchivePath(rel); err != nil || name != rel || !utf8.ValidString(rel) {
+			return fmt.Errorf("source path %q cannot be restored from a backup", rel)
+		}
+		if len(entries) >= maxArchiveEntries {
+			return fmt.Errorf("source contains more than %d entries", maxArchiveEntries)
+		}
+		if info.Mode().IsRegular() {
+			if info.Size() > maxFileSize || info.Size() > maxArchiveDataSize-totalSize {
+				return fmt.Errorf("file %q exceeds the restore size limit", rel)
+			}
+			totalSize += info.Size()
 		}
 		entries = append(entries, sourceEntry{absPath: name, relPath: rel, info: info})
 		return nil
@@ -309,6 +325,9 @@ func writeArchive(tw *tar.Writer, entries []sourceEntry, m *manifest) error {
 	if err != nil {
 		return fmt.Errorf("encode manifest: %w", err)
 	}
+	if len(manifestJSON) > maxManifestSize {
+		return fmt.Errorf("source inventory is too large to restore")
+	}
 	hdr := &tar.Header{
 		Name:     manifestName,
 		Mode:     0o600,
@@ -336,6 +355,9 @@ func verifyBackup(input string, key []byte) (manifest, error) {
 }
 
 func restoreBackup(input, target string, key []byte) (manifest, error) {
+	// With a trailing separator filepath.Dir(target) is the target itself, which
+	// would then be created as its own parent.
+	target = filepath.Clean(target)
 	targetExists := false
 	if info, err := os.Lstat(target); err == nil {
 		if !info.IsDir() {
