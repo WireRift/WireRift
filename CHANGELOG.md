@@ -7,8 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.30.2] - 2026-12-26
+
 ### Security
-- The Docker image is built with Go 1.27.5, which fixes CVE-2026-97044, CVE-2026-97048, CVE-2026-97049, CVE-2026-97050 and CVE-2026-97053 in the standard library. Its Alpine packages are upgraded during the build, which brings in the fixed `busybox` and `openssl`.
+- Built with Go 1.27.5, which fixes CVE-2026-97044, CVE-2026-97048, CVE-2026-97049, CVE-2026-97050 and CVE-2026-97053 in the standard library. The Docker image uses the same version, and its Alpine packages are upgraded during the build, which brings in the fixed `busybox` and `openssl`.
 - Dashboard: a password session ends whenever the account's password changes, including a change made with `wirerift-server token passwd` and a sign-in with the old password that lands while the new one is being applied.
 - Token lifetimes too long to represent (for example `200000d`) are refused; they used to give a token that never expires.
 - A token revoked or created while the server is starting is noticed at the first check of the token file instead of at the next edit.
