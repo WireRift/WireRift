@@ -4,10 +4,12 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/wirerift/wirerift/internal/auth"
+	"github.com/wirerift/wirerift/internal/server"
 )
 
 func loginFixture(t *testing.T) (http.Handler, string, string) {
@@ -135,9 +137,9 @@ func TestSetPasswordEndpointRules(t *testing.T) {
 
 func TestLoginSessionStoreLimits(t *testing.T) {
 	var s loginSessions
-	first, _, _ := s.create("acct_a")
+	first, _, _ := s.create("acct_a", "")
 	for i := 0; i < maxLoginSessions; i++ {
-		if _, _, err := s.create("acct_b"); err != nil {
+		if _, _, err := s.create("acct_b", ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -168,5 +170,48 @@ func TestEndedSessionKeyDoesNotCountTowardLockout(t *testing.T) {
 	}
 	if code, _ := login(h, "ops", "ops password 123", "198.51.100.77"); code != http.StatusOK {
 		t.Errorf("sign-in after the stale polling: %d", code)
+	}
+}
+
+// A sign-in with the old password that lands before the server has applied the
+// new one must not leave a session behind.
+func TestPasswordChangeEndsSessionOpenedMeanwhile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "tokens.json")
+	f, yes := &auth.TokenFile{}, true
+	adminTok, _, err := f.CreateToken(auth.CreateOptions{Account: "ops", Admin: &yes})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.CreateToken(auth.CreateOptions{Account: "alice"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.SetPassword("alice", "leaked password"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Save(path); err != nil {
+		t.Fatal(err)
+	}
+	m := auth.NewManager("bootstrap")
+	if _, err := m.LoadTokenFile(path); err != nil {
+		t.Fatal(err)
+	}
+	var h http.Handler
+	code, late := 0, ""
+	h = New(Config{Server: server.New(server.DefaultConfig(), nil), AuthManager: m, TokenFile: path,
+		OnTokensChanged: func() {
+			code, late = login(h, "alice", "leaked password", "203.0.113.5")
+			_, _ = m.LoadTokenFile(path)
+		}}).Handler()
+	if rec := postJSON(h, "/api/admin/accounts/alice/password", adminTok, `{"password":"brand new password"}`); rec.Code != http.StatusOK {
+		t.Fatalf("set password: %d", rec.Code)
+	}
+	if code != http.StatusOK {
+		t.Fatalf("the gated sign-in did not get in: %d", code)
+	}
+	if rec := get(h, "GET", "/api/stats", late); rec.Code != http.StatusUnauthorized {
+		t.Errorf("a session opened with the old password survived the change: %d", rec.Code)
+	}
+	if c, tok := login(h, "alice", "brand new password", "203.0.113.6"); c != http.StatusOK || get(h, "GET", "/api/stats", tok).Code != http.StatusOK {
+		t.Errorf("the new password does not give a working session: %d", c)
 	}
 }

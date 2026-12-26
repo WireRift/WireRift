@@ -173,6 +173,7 @@ func (d *Dashboard) createToken(w http.ResponseWriter, r *http.Request) {
 	}
 	d.afterTokenChange("token "+tok.ID+" created for account "+opts.Account, r)
 	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "application/json") // before WriteHeader, or it is not sent
 	w.WriteHeader(http.StatusCreated)
 	d.jsonResponse(w, map[string]any{"id": tok.ID, "account": opts.Account, "secret": secret, "expires_at": tok.ExpiresAt})
 }

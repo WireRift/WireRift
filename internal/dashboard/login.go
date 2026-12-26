@@ -21,6 +21,7 @@ const (
 
 type loginSession struct {
 	accountID string
+	stamp     string // auth.Manager.PasswordStamp at sign-in
 	expires   time.Time
 }
 
@@ -31,7 +32,7 @@ type loginSessions struct {
 	m  map[string]loginSession
 }
 
-func (s *loginSessions) create(accountID string) (string, time.Time, error) {
+func (s *loginSessions) create(accountID, stamp string) (string, time.Time, error) {
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
 		return "", time.Time{}, err
@@ -58,19 +59,19 @@ func (s *loginSessions) create(accountID string) (string, time.Time, error) {
 		}
 		delete(s.m, oldest)
 	}
-	s.m[secret] = loginSession{accountID: accountID, expires: exp}
+	s.m[secret] = loginSession{accountID: accountID, stamp: stamp, expires: exp}
 	return secret, exp, nil
 }
 
-func (s *loginSessions) lookup(secret string) (string, bool) {
+func (s *loginSessions) lookup(secret string) (loginSession, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	v, ok := s.m[secret]
 	if !ok || time.Now().After(v.expires) {
 		delete(s.m, secret)
-		return "", false
+		return loginSession{}, false
 	}
-	return v.accountID, true
+	return v, true
 }
 
 func (s *loginSessions) delete(secret string) {
@@ -111,13 +112,16 @@ func (d *Dashboard) handleLogin(w http.ResponseWriter, r *http.Request) {
 		d.jsonError(w, "Invalid request", http.StatusBadRequest)
 		return
 	}
+	// Read before the password is checked: if it is changed meanwhile, the session
+	// carries the old stamp and is refused.
+	stamp := d.authManager.PasswordStamp("acct_" + strings.ToLower(strings.TrimSpace(req.Username)))
 	acct, err := d.authManager.VerifyPassword(req.Username, req.Password)
 	if err != nil {
 		d.guard.fail(ip)
 		d.jsonError(w, "Invalid username or password", http.StatusUnauthorized)
 		return
 	}
-	secret, exp, err := d.sessions.create(acct.ID)
+	secret, exp, err := d.sessions.create(acct.ID, stamp)
 	if err != nil {
 		d.jsonError(w, "Cannot create a session", http.StatusInternalServerError)
 		return
@@ -143,12 +147,12 @@ func (d *Dashboard) handleLogout(w http.ResponseWriter, r *http.Request) {
 
 // sessionAccount resolves a session token to its account.
 func (d *Dashboard) sessionAccount(secret string) (*auth.Account, bool) {
-	id, ok := d.sessions.lookup(secret)
+	sess, ok := d.sessions.lookup(secret)
 	if !ok {
 		return nil, false
 	}
-	acct, ok := d.authManager.AccountByID(id)
-	if !ok || !acct.Active {
+	acct, ok := d.authManager.AccountByID(sess.accountID)
+	if !ok || !acct.Active || d.authManager.PasswordStamp(sess.accountID) != sess.stamp {
 		d.sessions.delete(secret)
 		return nil, false
 	}
