@@ -625,3 +625,46 @@ func TestDecryptReaderReturnsEOFOnlyAfterFinalFrame(t *testing.T) {
 		t.Fatalf("final read error = %v, want EOF", err)
 	}
 }
+
+// What restore rejects must be refused by create, not reported as a backup.
+func TestCreateRefusesWhatRestoreRejects(t *testing.T) {
+	refused := func(name string, size int64) {
+		t.Helper()
+		src, out := t.TempDir(), filepath.Join(t.TempDir(), "b.wrb")
+		f, err := os.Create(filepath.Join(src, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = f.Truncate(size) // nothing is written: the size alone matters
+		f.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := createBackup(src, out, testKey(1)); err == nil {
+			t.Errorf("%q (%d bytes) was backed up", name, size)
+		}
+		if _, err := os.Stat(out); !os.IsNotExist(err) {
+			t.Errorf("%q: a refused backup left an output file", name)
+		}
+	}
+	refused("big", maxFileSize+1)
+	if runtime.GOOS != "windows" { // a separator there, so never part of a name
+		refused(`a\b`, 1)
+	}
+	if runtime.GOOS == "linux" { // other file systems refuse such a name themselves
+		refused("a\xffb", 1)
+	}
+}
+
+func TestRestoreAcceptsTrailingSeparator(t *testing.T) {
+	src, out := t.TempDir(), filepath.Join(t.TempDir(), "b.wrb")
+	mustWrite(t, filepath.Join(src, "tokens.json"), []byte("x"), 0o600)
+	if _, err := createBackup(src, out, testKey(1)); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(t.TempDir(), "new")
+	if _, err := restoreBackup(out, target+string(filepath.Separator), testKey(1)); err != nil {
+		t.Fatal(err)
+	}
+	assertFile(t, filepath.Join(target, "tokens.json"), []byte("x"), 0o600)
+}

@@ -269,3 +269,14 @@ func TestDemoteLastAdminRefused(t *testing.T) {
 		t.Fatalf("demoting with a second admin present: %d %s", rec.Code, rec.Body)
 	}
 }
+
+func TestCreatedTokenIsSentAsJSON(t *testing.T) {
+	h, _, _, adminTok, _, _ := tokenFixture(t)
+	rec := postJSON(h, "/api/admin/tokens", adminTok, `{"account":"acme"}`)
+	// Result holds the headers as they were when the status was sent.
+	resp := rec.Result()
+	defer resp.Body.Close()
+	if ct := resp.Header.Get("Content-Type"); resp.StatusCode != http.StatusCreated || ct != "application/json" {
+		t.Errorf("%d %q, want 201 application/json", resp.StatusCode, ct)
+	}
+}

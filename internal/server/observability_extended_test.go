@@ -129,3 +129,19 @@ func TestHeldStateWriteFailureIncrementsPersistenceMetric(t *testing.T) {
 		t.Fatalf("persistence metric missing:\n%s", body)
 	}
 }
+
+func TestStateWriteFailureIncrementsPersistenceMetric(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.StateFile = filepath.Join(t.TempDir(), "missing", "state.json")
+	s := New(cfg, nil)
+	s.saveState()
+	if body := scrapeMetrics(t, s); !strings.Contains(body, "wirerift_persistence_errors_total 1") {
+		t.Fatalf("a failed state write is not counted:\n%s", body)
+	}
+	cfg.StateFile = filepath.Join(t.TempDir(), "state.json")
+	s = New(cfg, nil)
+	s.saveState()
+	if got := s.persistenceErrors.Load(); got != 0 {
+		t.Errorf("a good write counted %d errors", got)
+	}
+}

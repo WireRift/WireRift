@@ -278,3 +278,15 @@ func TestReloadNeverHidesAKeptAccount(t *testing.T) {
 		t.Error("an account removed from the file is still known")
 	}
 }
+
+// A lifetime that overflows must not turn into a token that never expires.
+func TestParseLifetimeRefusesOverflow(t *testing.T) {
+	for _, s := range []string{"106752d", "200000d", "300000d", "9223372036854775807d"} {
+		if d, err := ParseLifetime(s); err == nil {
+			t.Errorf("%s accepted as %v", s, d)
+		}
+	}
+	if d, err := ParseLifetime("106751d"); err != nil || d != 106751*24*time.Hour {
+		t.Errorf("the longest lifetime in days: %v, %v", d, err)
+	}
+}

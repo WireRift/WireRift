@@ -2,10 +2,13 @@ package client
 
 import (
 	"bufio"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -351,4 +354,60 @@ func TestCloseOwnsActiveHTTPHandlers(t *testing.T) {
 		t.Fatal("tracked local connection remained writable after Client.Close")
 	}
 	_ = serverMux.Close()
+}
+
+// Close must not sit out the dial timeout of a reconnect whose server accepts
+// the connection but never answers the TLS handshake.
+func TestCloseInterruptsReconnectDial(t *testing.T) {
+	https := httptest.NewTLSServer(http.NotFoundHandler())
+	defer https.Close()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	redialed := make(chan net.Conn, 1)
+	go func() {
+		raw, err := l.Accept()
+		if err != nil {
+			return
+		}
+		conn := tls.Server(raw, &tls.Config{Certificates: https.TLS.Certificates, MinVersion: tls.VersionTLS12})
+		if proto.ReadMagic(conn) != nil {
+			return
+		}
+		m := mux.New(conn, mux.DefaultConfig())
+		go func() { _ = m.Run() }()
+		<-m.ControlFrame()
+		f, _ := proto.EncodeJSONPayload(proto.FrameAuthRes, proto.ControlStreamID, &proto.AuthResponse{OK: true, SessionID: "s"})
+		_ = m.GetFrameWriter().Write(f)
+		m.Close()
+		if raw, err = l.Accept(); err == nil {
+			redialed <- raw
+		}
+	}()
+
+	cfg := DefaultConfig()
+	cfg.ServerAddr, cfg.Token, cfg.ReconnectInterval = l.Addr().String(), "t", 10*time.Millisecond
+	roots := x509.NewCertPool()
+	roots.AddCert(https.Certificate())
+	cfg.TLSConfig = &tls.Config{RootCAs: roots, ServerName: "example.com", MinVersion: tls.VersionTLS12}
+	c := New(cfg, nil)
+	if err := c.Connect(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case raw := <-redialed:
+		defer raw.Close()
+	case <-time.After(5 * time.Second):
+		t.Fatal("the client did not reconnect")
+	}
+	closed := make(chan struct{})
+	go func() { _ = c.Close(); close(closed) }()
+	select {
+	case <-closed:
+	case <-time.After(4 * time.Second):
+		t.Error("Close waits for the dial to time out")
+		<-closed
+	}
 }
