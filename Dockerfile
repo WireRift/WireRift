@@ -1,5 +1,5 @@
 # Build stage
-FROM golang:1.27-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS builder
+FROM golang:1.27-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS builder
 
 RUN apk add --no-cache git
 
@@ -21,10 +21,12 @@ RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="${LDFLAGS}" -o /wirerift ./cmd/w
 RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /wirerift-backup ./cmd/wirerift-backup
 
 # Runtime stage — minimal image with CA certs for ACME/TLS
-FROM alpine:3.24@sha256:be2656061b536c1883c4034790e21d0a09c5aaaf51968b89368a3c0371ea2c9a
+FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
 
-# Install CA certificates (required for Let's Encrypt ACME)
-RUN apk add --no-cache ca-certificates && \
+# Take security fixes published after the pinned base image, then install CA
+# certificates (required for Let's Encrypt ACME)
+RUN apk upgrade --no-cache && \
+    apk add --no-cache ca-certificates && \
     adduser -D -u 1000 wirerift
 
 COPY --from=builder /wirerift-server /usr/local/bin/wirerift-server
