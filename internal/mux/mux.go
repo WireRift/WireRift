@@ -89,6 +89,12 @@ type Mux struct {
 
 	maxFrameSize int
 
+	// Replies the read loop owes the peer (see reply).
+	replyMu     sync.Mutex
+	replyResets map[uint32]struct{}
+	replyAck    *proto.Frame // latest heartbeat ack
+	replying    bool         // a sendReplies goroutine is running
+
 	mu sync.Mutex
 }
 
@@ -285,6 +291,64 @@ func (m *Mux) Run() error {
 	}
 }
 
+// maxPendingResets bounds the resets waiting to be sent. Beyond it the read loop
+// waits for the writer like any other sender, so a peer that does not read its
+// replies is slowed down instead of filling the memory.
+const maxPendingResets = 4096
+
+// reply queues an answer of the read loop. The read loop must not wait for the
+// frame writer: a data writer may hold it until the peer reads, and the peer's
+// read loop may be waiting for its own writer in the same way. Repeated resets
+// of a stream and outdated heartbeat acks are merged.
+func (m *Mux) reply(queue func()) {
+	m.replyMu.Lock()
+	defer m.replyMu.Unlock()
+	queue()
+	if !m.replying {
+		m.replying = true
+		go m.sendReplies()
+	}
+}
+
+// replyReset answers a frame with a STREAM_RST from the read loop.
+func (m *Mux) replyReset(streamID uint32) {
+	m.replyMu.Lock()
+	full := len(m.replyResets) >= maxPendingResets
+	m.replyMu.Unlock()
+	if full {
+		_ = m.sendStreamReset(streamID)
+		return
+	}
+	m.reply(func() {
+		if m.replyResets == nil {
+			m.replyResets = make(map[uint32]struct{})
+		}
+		m.replyResets[streamID] = struct{}{}
+	})
+}
+
+// sendReplies sends the queued replies and returns once there are none left. A
+// failed write shuts the mux down (see deadlineWriter).
+func (m *Mux) sendReplies() {
+	for {
+		m.replyMu.Lock()
+		ack, resets := m.replyAck, m.replyResets
+		m.replyAck, m.replyResets = nil, nil
+		if ack == nil && len(resets) == 0 {
+			m.replying = false
+			m.replyMu.Unlock()
+			return
+		}
+		m.replyMu.Unlock()
+		if ack != nil {
+			_ = m.frameWriter.Write(ack)
+		}
+		for id := range resets {
+			_ = m.sendStreamReset(id)
+		}
+	}
+}
+
 // handleFrame dispatches a frame to the appropriate handler.
 func (m *Mux) handleFrame(frame *proto.Frame) error {
 	switch frame.Type {
@@ -345,11 +409,11 @@ func (m *Mux) handleStreamOpen(frame *proto.Frame) error {
 	// Reject IDs that would clobber a live stream, the control stream, and
 	// opens beyond the configured concurrency limit.
 	if frame.StreamID == proto.ControlStreamID || int(m.streamCount.Load()) >= int(m.maxStreams.Load()) {
-		_ = m.sendStreamReset(frame.StreamID)
+		m.replyReset(frame.StreamID)
 		return nil
 	}
 	if _, exists := m.streams.Load(frame.StreamID); exists {
-		_ = m.sendStreamReset(frame.StreamID)
+		m.replyReset(frame.StreamID)
 		return nil
 	}
 
@@ -362,7 +426,9 @@ func (m *Mux) handleStreamOpen(frame *proto.Frame) error {
 	case m.accept <- stream:
 	default:
 		// Accept queue full, reset stream
-		_ = stream.Reset()
+		stream.onResetFrame()
+		m.replyReset(stream.id)
+		return nil
 	}
 
 	return nil
@@ -373,7 +439,7 @@ func (m *Mux) handleStreamData(frame *proto.Frame) error {
 	stream, ok := m.getStream(frame.StreamID)
 	if !ok {
 		// Stream not found, send reset
-		_ = m.sendStreamReset(frame.StreamID)
+		m.replyReset(frame.StreamID)
 		return nil
 	}
 
@@ -433,7 +499,8 @@ func (m *Mux) handleHeartbeat(frame *proto.Frame) error {
 		StreamID: 0,
 		Payload:  frame.Payload,
 	}
-	return m.frameWriter.Write(ack)
+	m.reply(func() { m.replyAck = ack })
+	return nil
 }
 
 // handleHeartbeatAck handles a HEARTBEAT_ACK frame.

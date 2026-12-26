@@ -223,10 +223,10 @@ func (s *Stream) Write(p []byte) (n int, err error) {
 func (s *Stream) Close() error {
 	var err error
 	s.closeOnce.Do(func() {
-		state := s.state.Load()
-		if state == streamStateActive {
-			s.state.CompareAndSwap(streamStateActive, streamStateHalfClosedLocal)
-		} else if state == streamStateHalfClosedRemote {
+		// The state only moves forward, so if the remote closes between the two
+		// swaps the second one sees it. Deciding on a state read beforehand lost
+		// one of two simultaneous closes: the stream was never removed.
+		if !s.state.CompareAndSwap(streamStateActive, streamStateHalfClosedLocal) {
 			s.state.CompareAndSwap(streamStateHalfClosedRemote, streamStateClosed)
 		}
 		// A Write parked waiting for send credit must see the state change.
@@ -323,8 +323,7 @@ func (s *Stream) onDataFrame(data []byte) error {
 	// flight; anything beyond that is a protocol violation, not data to drop.
 	if s.readBuf.Len()+len(data) > int(s.maxWindow) {
 		s.onResetFrame()
-		_ = s.mux.sendStreamReset(s.id)
-		s.cleanup()
+		s.mux.replyReset(s.id)
 		return nil
 	}
 	s.readBuf.Write(data) //nolint:errcheck // ringBuffer.Write never fails
@@ -368,13 +367,11 @@ func (s *Stream) signalWindow() {
 
 // onCloseFrame handles close frame from remote.
 func (s *Stream) onCloseFrame() {
-	state := s.state.Load()
-	if state == streamStateActive {
-		s.state.CompareAndSwap(streamStateActive, streamStateHalfClosedRemote)
-	} else if state == streamStateHalfClosedLocal {
-		if s.state.CompareAndSwap(streamStateHalfClosedLocal, streamStateClosed) {
-			defer s.cleanup()
-		}
+	// The state only moves forward, so if the local side closes between the two
+	// swaps the second one sees it.
+	if !s.state.CompareAndSwap(streamStateActive, streamStateHalfClosedRemote) &&
+		s.state.CompareAndSwap(streamStateHalfClosedLocal, streamStateClosed) {
+		defer s.cleanup()
 	}
 
 	// Signal EOF to readers
