@@ -103,6 +103,14 @@ func (m *Manager) VerifyPassword(username, password string) (*Account, error) {
 	return acct, nil
 }
 
+// PasswordStamp identifies the account's current dashboard password: it changes
+// whenever the password does ("" = none). It must not leave the server.
+func (m *Manager) PasswordStamp(accountID string) string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.passwords[accountID]
+}
+
 // AccountByID returns a copy of the account.
 func (m *Manager) AccountByID(id string) (*Account, bool) {
 	v, ok := m.accounts.Load(id)

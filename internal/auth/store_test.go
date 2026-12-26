@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -233,5 +234,47 @@ func TestStillValidFollowsTheTokenFile(t *testing.T) {
 	m.ApplyTokenFile(&TokenFile{})
 	if m.StillValid(tok2) {
 		t.Error("a token removed from the file is still valid")
+	}
+}
+
+// A reload must never make an account it keeps look missing: the dashboard ends
+// a password session whose account it cannot find.
+func TestReloadNeverHidesAKeptAccount(t *testing.T) {
+	f := &TokenFile{Accounts: []FileAccount{{ID: "acct_kept", Active: true}, {ID: "acct_gone", Active: true}}}
+	for i := 0; i < 2000; i++ {
+		f.Accounts = append(f.Accounts, FileAccount{ID: "acct_f" + strconv.Itoa(i), Active: true})
+	}
+	m := NewManager("bootstrap")
+	m.ApplyTokenFile(f)
+
+	started, stop, missing := make(chan struct{}), make(chan struct{}), make(chan int)
+	go func() {
+		n := 0
+		close(started)
+		for {
+			select {
+			case <-stop:
+				missing <- n
+				return
+			default:
+				if _, ok := m.AccountByID("acct_kept"); !ok {
+					n++
+				}
+			}
+		}
+	}()
+	<-started
+	for i := 0; i < 100; i++ {
+		m.ApplyTokenFile(f)
+	}
+	close(stop)
+	if n := <-missing; n != 0 {
+		t.Errorf("the account was missing %d times while the file was reloaded", n)
+	}
+
+	f.Accounts = append(f.Accounts[:1:1], f.Accounts[2:]...)
+	m.ApplyTokenFile(f)
+	if _, ok := m.AccountByID("acct_gone"); ok {
+		t.Error("an account removed from the file is still known")
 	}
 }

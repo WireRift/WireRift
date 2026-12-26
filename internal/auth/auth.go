@@ -217,13 +217,18 @@ func (m *Manager) ApplyTokenFile(f *TokenFile) {
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for _, id := range m.loadedAccounts {
-		m.accounts.Delete(id)
-	}
-	m.loadedAccounts = m.loadedAccounts[:0]
+	// Readers of m.accounts do not take m.mu: replace the accounts that stay in
+	// place and only then drop the others, so none is missing in between.
+	previous := m.loadedAccounts
+	m.loadedAccounts = make([]string, 0, len(accounts))
 	for id, a := range accounts {
 		m.accounts.Store(id, a)
 		m.loadedAccounts = append(m.loadedAccounts, id)
+	}
+	for _, id := range previous {
+		if _, kept := accounts[id]; !kept {
+			m.accounts.Delete(id)
+		}
 	}
 	m.byHash = byHash
 	m.passwords = passwords
