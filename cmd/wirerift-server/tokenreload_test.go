@@ -88,3 +88,51 @@ func TestWatchTokenFileReloadsOnChange(t *testing.T) {
 	}
 
 }
+
+// A change made after the startup load but before the watcher runs must not be
+// taken for the version already loaded.
+func TestWatchTokenFileNoticesChangeMadeDuringStartup(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "tokens.json")
+	tf := &auth.TokenFile{}
+	first, tok, err := tf.CreateToken(auth.CreateOptions{Account: "acme"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tf.Save(file); err != nil {
+		t.Fatal(err)
+	}
+	mgr := auth.NewManager()
+	if _, err := mgr.LoadTokenFile(file); err != nil {
+		t.Fatal(err)
+	}
+	if err := tf.Revoke(tok.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := tf.Save(file); err != nil {
+		t.Fatal(err)
+	}
+
+	reloaded := make(closeSignal, 1)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go watchTokenFile(ctx, mgr, reloaded, file, 5*time.Millisecond, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	select {
+	case <-reloaded:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the change was never noticed")
+	}
+	if _, _, err := mgr.ValidateToken(first); err == nil {
+		t.Error("a token revoked during startup still authenticates")
+	}
+}
+
+// closeSignal reports that a reload has been applied.
+type closeSignal chan struct{}
+
+func (c closeSignal) CloseRevokedSessions() int {
+	select {
+	case c <- struct{}{}:
+	default:
+	}
+	return 0
+}

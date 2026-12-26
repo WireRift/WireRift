@@ -28,7 +28,9 @@ func watchTokenFile(ctx context.Context, mgr *auth.Manager, srv sessionCloser, p
 	signal.Notify(hup, syscall.SIGHUP)
 	defer signal.Stop(hup)
 
-	last := fileStamp(path)
+	// The file may have changed between the startup load and now, so the first
+	// check always reloads: no real file has this stamp.
+	last := stamp{size: -1}
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
