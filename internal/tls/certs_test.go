@@ -14,6 +14,7 @@ import (
 	"encoding/pem"
 	"fmt"
 	"io"
+	"log/slog"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -2005,16 +2006,26 @@ func TestCertificateCacheIsBounded(t *testing.T) {
 	}
 }
 
+// panicLogHandler panics on every log call. It is an ordinary panic on purpose:
+// a recovered nil dereference can crash the process on Windows (golang/go#81238).
+type panicLogHandler struct{ slog.Handler }
+
+func (panicLogHandler) Enabled(context.Context, slog.Level) bool { panic("test panic while issuing") }
+
 // If issuing panics, the waiters of that host must be released and the host
 // must be issuable again (they used to block forever).
 func TestGetCertificateReleasesWaitersWhenIssuingPanics(t *testing.T) {
 	m, _ := NewManager(Config{Domain: "test.local", CertDir: t.TempDir(), AutoCert: true})
-	m.acme = &ACMEManager{} // zero value: ObtainCertificate dereferences nil state and panics
+	m.acme = &ACMEManager{logger: slog.New(panicLogHandler{})} // ObtainCertificate logs first and panics
 	m.acmeReady.Store(true)
 	hello := &tls.ClientHelloInfo{ServerName: "p.test.local"}
 
 	func() {
-		defer func() { _ = recover() }()
+		defer func() {
+			if recover() == nil {
+				t.Error("issuing did not panic: the test checks nothing")
+			}
+		}()
 		_, _ = m.GetCertificate(hello)
 	}()
 

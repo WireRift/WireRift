@@ -2348,9 +2348,18 @@ func TestWithPIN(t *testing.T) {
 
 // ─── NEW coverage-gap tests (appended) ──────────────────────────────────────
 
+// panicTransport panics on every request. It is an ordinary panic on purpose: a
+// recovered nil dereference can crash the process on Windows (golang/go#81238).
+type panicTransport struct{ called chan struct{} }
+
+func (p panicTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	close(p.called)
+	panic("test panic in the transport")
+}
+
 // TestHandleStreamsPanicRecovery tests the recover() path in handleStreams.
-// When handleStream panics (e.g., nil httpClient), the recover block should
-// catch it and log without crashing.
+// When handleStream panics, the recover block should catch it and log without
+// crashing.
 func TestHandleStreamsPanicRecovery(t *testing.T) {
 	c1, c2 := net.Pipe()
 	clientMux := mux.New(c1, mux.DefaultConfig())
@@ -2362,8 +2371,9 @@ func TestHandleStreamsPanicRecovery(t *testing.T) {
 	c := New(cfg, nil)
 	c.mux = clientMux
 	c.connected.Store(true)
-	// Set httpClient to nil so handleHTTPStream panics on c.httpClient.Do(req)
-	c.httpClient = nil
+	// Make handleHTTPStream panic in c.httpClient.Do(req)
+	called := make(chan struct{})
+	c.httpClient = &http.Client{Transport: panicTransport{called}}
 
 	// Store a tunnel for the stream
 	tun := &Tunnel{ID: "tun-panic", LocalAddr: "localhost:1", Type: proto.TunnelTypeHTTP, client: c}
@@ -2390,8 +2400,13 @@ func TestHandleStreamsPanicRecovery(t *testing.T) {
 	httpReq := "GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
 	stream.Write([]byte(httpReq))
 
-	// Wait for the panic to be recovered
-	time.Sleep(200 * time.Millisecond)
+	// Wait for the panic, then for the handler to recover from it
+	select {
+	case <-called:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the request never reached the panicking transport")
+	}
+	c.handlerWG.Wait()
 
 	// If we get here without crashing, the recover() worked.
 	// Verify the mux is still operational by closing cleanly.

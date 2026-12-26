@@ -5328,15 +5328,16 @@ func TestHandleTunnelCloseNilTunnelsMap(t *testing.T) {
 // The recover path in the goroutine inside startTCPTunnelListener triggers
 // when proxyTCPConnection panics. We need to make proxyTCPConnection panic.
 
-// nilRemoteAddrConn returns nil from RemoteAddr() to trigger a panic in
-// proxyTCPConnection when it calls conn.RemoteAddr().String() on a
-// whitelisted tunnel. This exercises the recover block.
-type nilRemoteAddrConn struct {
+// panicRemoteAddrConn panics in RemoteAddr(), which proxyTCPConnection calls
+// on a whitelisted tunnel. This exercises the recover block. It is an ordinary
+// panic on purpose: a recovered nil dereference can crash the process on
+// Windows (golang/go#81238).
+type panicRemoteAddrConn struct {
 	net.Conn
 }
 
-func (n *nilRemoteAddrConn) RemoteAddr() net.Addr {
-	return nil // causes panic on .String()
+func (n *panicRemoteAddrConn) RemoteAddr() net.Addr {
+	panic("test panic in RemoteAddr")
 }
 
 func TestStartTCPTunnelListenerPanicRecovery(t *testing.T) {
@@ -5354,7 +5355,7 @@ func TestStartTCPTunnelListenerPanicRecovery(t *testing.T) {
 	}
 	session := &Session{ID: "sess-panic", Mux: m}
 
-	// We call proxyTCPConnection directly with our nilRemoteAddrConn
+	// We call proxyTCPConnection directly with our panicRemoteAddrConn
 	// to trigger the panic and verify recovery. But the recover is in
 	// startTCPTunnelListener's goroutine, not in proxyTCPConnection itself.
 	// So we need to go through startTCPTunnelListener.
@@ -5419,7 +5420,7 @@ func TestProxyTCPConnectionPanicRecovery(t *testing.T) {
 	// Create a conn that panics on RemoteAddr().String()
 	realConn, _ := net.Pipe()
 	defer realConn.Close()
-	panicConn := &nilRemoteAddrConn{Conn: realConn}
+	panicConn := &panicRemoteAddrConn{Conn: realConn}
 
 	// Reproduce the exact goroutine pattern from startTCPTunnelListener
 	recovered := make(chan bool, 1)
