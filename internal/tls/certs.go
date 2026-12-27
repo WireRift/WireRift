@@ -295,7 +295,11 @@ func (m *Manager) GetCertificate(hello *tls.ClientHelloInfo) (*tls.Certificate, 
 		m.dropCert(host)
 	}
 
-	return m.issueCoalesced(hello.Context(), host)
+	cert, err := m.issueCoalesced(hello.Context(), host)
+	if err == nil && m.acme != nil && !certUsable(cert) && certNotExpired(cert) {
+		m.renewInBackground(host, cert) // came from disk, see issueCertificate
+	}
+	return cert, err
 }
 
 // issueCoalesced runs one issuance for host, shared by every concurrent caller.
@@ -492,6 +496,14 @@ func (m *Manager) issueCertificate(ctx context.Context, host string) (*tls.Certi
 	if err == nil && certUsable(cert) {
 		m.storeCert(host, cert)
 		return cert, nil
+	}
+	if m.acme != nil && err == nil && certNotExpired(cert) {
+		// Due for renewal but still valid, and nobody has it cached yet (first
+		// visit after a restart): serve it now, the renewal follows.
+		if _, cached := m.certs.Load(host); !cached {
+			m.storeCert(host, cert)
+			return cert, nil
+		}
 	}
 
 	// Try ACME (Let's Encrypt) first, unless it failed recently.

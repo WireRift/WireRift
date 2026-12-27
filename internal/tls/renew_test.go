@@ -184,6 +184,50 @@ func TestVisitorsAreServedWhileARenewalRuns(t *testing.T) {
 	}
 }
 
+// After a restart the certificate is only on disk. The first visitor gets it at
+// once as well, and starts the renewal.
+func TestFirstVisitorAfterRestartDoesNotWaitForRenewal(t *testing.T) {
+	m := newRenewalManager(t)
+	entered, release := make(chan struct{}, 8), make(chan struct{})
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		entered <- struct{}{}
+		<-release
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer slow.Close()
+	defer close(release)
+	m.acme.directory.NewOrder = slow.URL
+
+	const host = "renew.test.local"
+	old := expiringCert(t, host, 3*24*time.Hour)
+	keyDER, err := x509.MarshalECPrivateKey(old.PrivateKey.(*ecdsa.PrivateKey))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.saveCertificate(host, old.Certificate[0], keyDER); err != nil {
+		t.Fatal(err)
+	}
+
+	got := make(chan *tls.Certificate, 1)
+	go func() {
+		c, _ := m.GetCertificate(&tls.ClientHelloInfo{ServerName: host})
+		got <- c
+	}()
+	select {
+	case c := <-got:
+		if c == nil || string(c.Certificate[0]) != string(old.Certificate[0]) {
+			t.Error("the visitor did not get the certificate that is still valid")
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("the visitor waited for the ACME order")
+	}
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Error("no renewal was started")
+	}
+}
+
 func TestCertificateNotAfter(t *testing.T) {
 	fallback := time.Now().Add(time.Hour)
 	if got := certificateNotAfter([]byte("not pem"), fallback); !got.Equal(fallback) {
