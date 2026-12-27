@@ -249,8 +249,11 @@ func TestClientThatClosesOnPurposeReleasesItsSubdomain(t *testing.T) {
 		if err != nil {
 			return false
 		}
+		body, _ := io.ReadAll(resp.Body)
 		resp.Body.Close()
-		return resp.StatusCode == http.StatusBadGateway // not 503: nothing is held
+		// Not 503: nothing is held. The text matters too, a session that is
+		// still being removed also answers 502.
+		return resp.StatusCode == http.StatusBadGateway && strings.Contains(string(body), "Tunnel not found")
 	}, "the name to be released")
 
 	bob := e.connect(t, "bob", e.srv.ControlAddr(), false)
