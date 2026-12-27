@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.30.4] - 2026-12-27
+
 ### Changed
 - Memory: an upload is held once while it is buffered, and each part is released as soon as it is sent. Before, it took more than twice its size for a moment, so parallel uploads could use far more memory than `Config.MaxBufferedBodyBytes` (default 256 MB). With 16 parallel 20 MB uploads the server now peaks at about 290 MB instead of 660 MB, and refuses far fewer of them with `503`.
 
