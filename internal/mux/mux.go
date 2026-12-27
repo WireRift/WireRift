@@ -146,9 +146,30 @@ func (w *deadlineWriter) Write(p []byte) (int, error) {
 	if err != nil && n < len(p) {
 		// The frame may be cut in the middle: the connection is unusable. Close
 		// asynchronously, the caller may hold locks the shutdown needs.
-		go func() { _ = m.closeWithError(err) }()
+		go m.closeAfterFailedWrite(err)
 	}
 	return n, err
+}
+
+// goodbyeWait is how long the read loop may go on after a failed write.
+const goodbyeWait = time.Second
+
+// closeAfterFailedWrite shuts the mux down after a write error. When the peer
+// has gone, its GO_AWAY may have arrived without being read yet, so the read
+// loop gets a moment to reach the end of the connection and close the mux
+// itself. A write that timed out means the peer is stuck: close at once.
+func (m *Mux) closeAfterFailedWrite(err error) {
+	var ne net.Error
+	if !errors.As(err, &ne) || !ne.Timeout() {
+		timer := time.NewTimer(goodbyeWait)
+		defer timer.Stop()
+		select {
+		case <-m.done:
+			return
+		case <-timer.C:
+		}
+	}
+	_ = m.closeWithError(err)
 }
 
 // OpenStream opens a new stream.

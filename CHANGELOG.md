@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - Memory: an upload is held once while it is buffered, and each part is released as soon as it is sent. Before, it took more than twice its size for a moment, so parallel uploads could use far more memory than `Config.MaxBufferedBodyBytes` (default 256 MB). With 16 parallel 20 MB uploads the server now peaks at about 290 MB instead of 660 MB, and refuses far fewer of them with `503`.
 
+### Fixed
+- A client that is closed on purpose releases its subdomains and TCP ports even when a visitor's request arrives at that moment. Before, the server could miss the client's goodbye and keep them reserved for up to two minutes, answering visitors with `503`.
+
 ## [1.30.3] - 2026-12-27
 
 ### Fixed
