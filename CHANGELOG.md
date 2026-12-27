@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.30.5] - 2026-12-27
+
 ### Fixed
 - The first visitor after a server restart no longer waits for a certificate renewal either: a certificate on disk that is still valid is served at once and renewed in the background. Before, that visitor waited for the whole order, up to two minutes when Let's Encrypt was slow to answer.
 
