@@ -68,7 +68,13 @@ func (b *budgetBody) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// release returns everything this body charged to the budget.
+// releasePart returns n of the bytes this body charged to the budget.
+func (b *budgetBody) releasePart(n int64) {
+	b.budget.give(n)
+	b.held -= n
+}
+
+// release returns everything this body still holds to the budget.
 func (b *budgetBody) release() {
 	b.budget.give(b.held)
 	b.held = 0

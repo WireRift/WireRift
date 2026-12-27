@@ -127,7 +127,7 @@ func SerializeRequest(r *http.Request) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return append(head, body...), nil
+	return body.appendTo(head), nil
 }
 
 func (s *Server) serializeRequest(r *http.Request) ([]byte, error) {
@@ -135,29 +135,30 @@ func (s *Server) serializeRequest(r *http.Request) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return append(head, body...), nil
+	return body.appendTo(head), nil
 }
 
 // serializeRequestParts returns the request head and its buffered body
-// separately, so a caller can send them one after the other without a third
+// separately, so a caller can send them one after the other without a second
 // copy of a large body.
-func serializeRequestParts(r *http.Request) (head, body []byte, err error) {
+func serializeRequestParts(r *http.Request) (head []byte, body *bodyChunks, err error) {
 	clientIP, _, _ := parseRemoteIP(r.RemoteAddr)
 	return serializeRequestPartsFor(r, clientIP)
 }
 
-func (s *Server) serializeRequestParts(r *http.Request) (head, body []byte, err error) {
+func (s *Server) serializeRequestParts(r *http.Request) (head []byte, body *bodyChunks, err error) {
 	return serializeRequestPartsFor(r, s.clientIP(r))
 }
 
-func serializeRequestPartsFor(r *http.Request, clientIP string) (head, body []byte, err error) {
+func serializeRequestPartsFor(r *http.Request, clientIP string) (head []byte, body *bodyChunks, err error) {
 	// Buffer the body first so the framing headers match what is sent.
 	if r.Body != nil {
-		body, err = io.ReadAll(io.LimitReader(r.Body, maxRequestBodySize+1))
+		body, err = readBodyChunks(io.LimitReader(r.Body, maxRequestBodySize+1))
 		if err != nil {
 			return nil, nil, err
 		}
-		if len(body) > maxRequestBodySize {
+		if body.len() > maxRequestBodySize {
+			body.free()
 			return nil, nil, ErrRequestTooLarge
 		}
 	}
@@ -226,8 +227,8 @@ func serializeRequestPartsFor(r *http.Request, clientIP string) (head, body []by
 
 	// Body framing: chunked/unknown-length bodies were decoded by net/http,
 	// so always declare the real length.
-	if len(body) > 0 || r.ContentLength != 0 {
-		buf.WriteString("Content-Length: " + strconv.Itoa(len(body)) + "\r\n")
+	if body.len() > 0 || r.ContentLength != 0 {
+		buf.WriteString("Content-Length: " + strconv.Itoa(body.len()) + "\r\n")
 	}
 
 	// End headers

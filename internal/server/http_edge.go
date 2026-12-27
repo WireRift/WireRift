@@ -192,15 +192,15 @@ func (s *Server) forwardHTTPRequest(w http.ResponseWriter, r *http.Request, sess
 		}
 		r.Body = held
 	}
-	// The body stays in memory until it has been written to the stream, so it is
-	// charged to the budget until then.
+	// Each part of the body stays in memory until it has been written to the
+	// stream, so it is charged to the budget until then.
 	releaseBody := func() {
 		if held != nil {
 			held.release()
 		}
 	}
 	head, body, err := s.serializeRequestParts(r)
-	bodyLen := int64(len(body))
+	bodyLen := int64(body.len())
 	if err != nil {
 		releaseBody()
 		if errors.Is(err, ErrRequestTooLarge) {
@@ -219,8 +219,12 @@ func (s *Server) forwardHTTPRequest(w http.ResponseWriter, r *http.Request, sess
 	// the buffered body (and its share of the global budget) indefinitely.
 	writeTimer := time.AfterFunc(requestWriteTimeout, func() { _ = stream.Reset() })
 	_, err = stream.Write(head)
-	if err == nil && len(body) > 0 {
-		_, err = stream.Write(body)
+	if err == nil {
+		err = body.writeTo(stream, func(n int) {
+			if held != nil {
+				held.releasePart(int64(n))
+			}
+		})
 	}
 	writeTimer.Stop()
 	releaseBody()
