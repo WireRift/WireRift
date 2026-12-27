@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.30.3] - 2026-12-27
+
 ### Fixed
 - A stream that both sides close at the same moment is released. Before, some of them stayed registered until the connection ended, and a session that collected 10,000 of them could not open new ones; a reader could also wait forever for the end of the data.
 - A connection that is busy in both directions is no longer cut after a minute when both sides give up a transfer at the same time.
