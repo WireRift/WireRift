@@ -1,0 +1,54 @@
+package clientui
+
+import (
+	"bufio"
+	"bytes"
+	"compress/gzip"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/wirerift/wirerift/internal/client"
+)
+
+type shortResponseTransport struct{}
+
+func (shortResponseTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	const wire = "HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nabc"
+	return http.ReadResponse(bufio.NewReader(strings.NewReader(wire)), req)
+}
+
+func TestReplayReportsIncompleteResponse(t *testing.T) {
+	old := http.DefaultTransport
+	http.DefaultTransport = shortResponseTransport{}
+	t.Cleanup(func() { http.DefaultTransport = old })
+
+	m := NewManager(client.DefaultConfig(), nil, nil)
+	m.record(client.Exchange{Kind: "http", Method: "GET", LocalAddr: "example.invalid", Path: "/"})
+	res, err := m.Replay(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(res.Error, io.ErrUnexpectedEOF.Error()) {
+		t.Errorf("incomplete response returned status %d and error %q", res.Status, res.Error)
+	}
+}
+
+func TestGzipPreviewLimit(t *testing.T) {
+	const limit = 4 * captureBody
+	for _, size := range []int{limit, limit + 1} {
+		var buf bytes.Buffer
+		w := gzip.NewWriter(&buf)
+		if _, err := io.WriteString(w, strings.Repeat("x", size)); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.Close(); err != nil {
+			t.Fatal(err)
+		}
+		got := message(http.Header{"Content-Encoding": {"gzip"}}, buf.Bytes(), false)
+		if len(got.Body) != limit || got.Truncated != (size > limit) {
+			t.Errorf("decoded %d bytes: displayed %d, truncated=%t", size, len(got.Body), got.Truncated)
+		}
+	}
+}

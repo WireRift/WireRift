@@ -54,6 +54,7 @@ type Manager struct {
 
 	tmu     sync.Mutex
 	traffic []client.Exchange
+	lastID  uint64
 	stats   Stats
 }
 
@@ -360,6 +361,10 @@ func (m *Manager) CloseTunnel(id string) error {
 func (m *Manager) record(ex client.Exchange) {
 	m.tmu.Lock()
 	defer m.tmu.Unlock()
+	// Client IDs restart on connect and requests can finish out of order.
+	// Number rows as they enter the log so polling and detail lookup agree.
+	m.lastID++
+	ex.ID = m.lastID
 	m.traffic = append(m.traffic, ex)
 	if over := len(m.traffic) - trafficKeep; over > 0 {
 		m.traffic = append([]client.Exchange(nil), m.traffic[over:]...)
@@ -465,7 +470,8 @@ func message(h http.Header, body []byte, truncated bool) Message {
 		msg.Headers = map[string][]string{}
 	}
 	if strings.EqualFold(h.Get("Content-Encoding"), "gzip") {
-		if plain, ok := gunzipPrefix(body); ok {
+		if plain, cut := gunzipPrefix(body); plain != nil {
+			msg.Truncated = msg.Truncated || cut
 			body = plain
 		}
 	}
@@ -477,14 +483,22 @@ func message(h http.Header, body []byte, truncated bool) Message {
 	return msg
 }
 
-// gunzipPrefix decodes as much of a (possibly cut-off) gzip body as it can.
+// gunzipPrefix returns the decoded prefix and whether it hit the preview
+// limit with more data available. A nil prefix keeps the original body.
 func gunzipPrefix(b []byte) ([]byte, bool) {
 	zr, err := gzip.NewReader(bytes.NewReader(b))
 	if err != nil {
 		return nil, false
 	}
-	plain, _ := io.ReadAll(io.LimitReader(zr, 4*captureBody))
-	return plain, len(plain) > 0
+	const limit = 4 * captureBody
+	plain, err := io.ReadAll(io.LimitReader(zr, limit+1))
+	if len(plain) == 0 && err != nil {
+		return nil, false
+	}
+	if len(plain) > limit {
+		return plain[:limit], true
+	}
+	return plain, false
 }
 
 // isText reports whether b is valid UTF-8 without control characters (other
@@ -551,9 +565,12 @@ func (m *Manager) Replay(id uint64) (ReplayResult, error) {
 		return res, nil
 	}
 	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, replayLimit+1))
-	truncated := len(body) > replayLimit
-	if truncated {
+	body, err := io.ReadAll(io.LimitReader(resp.Body, replayLimit+1))
+	if err != nil {
+		res.Error = err.Error()
+	}
+	truncated := len(body) > replayLimit || err != nil
+	if len(body) > replayLimit {
 		body = body[:replayLimit]
 	}
 	res.Status = resp.StatusCode

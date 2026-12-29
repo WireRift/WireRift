@@ -18,6 +18,7 @@ type inspectResponseWriter struct {
 	http.ResponseWriter
 	customHeaders map[string]string
 	statusCode    int
+	responseBytes int64
 	written       bool
 }
 
@@ -38,7 +39,9 @@ func (w *inspectResponseWriter) Write(b []byte) (int, error) {
 	if !w.written {
 		w.WriteHeader(http.StatusOK)
 	}
-	return w.ResponseWriter.Write(b)
+	n, err := w.ResponseWriter.Write(b)
+	w.responseBytes += int64(n)
+	return n, err
 }
 
 // Unwrap lets http.NewResponseController reach the real connection (deadlines, flush).
@@ -119,12 +122,15 @@ func (s *Server) logRequest(tunnel *Tunnel, r *http.Request, w *inspectResponseW
 		Method:     r.Method,
 		Path:       r.URL.Path,
 		Query:      r.URL.RawQuery,
+		rawPath:    r.URL.RawPath,
+		forceQuery: r.URL.ForceQuery,
 		Host:       r.Host,
 		StatusCode: w.statusCode,
 		Duration:   time.Since(start),
 		ReqHeaders: reqHeaders,
 		ResHeaders: resHeaders,
 		ReqSize:    r.ContentLength,
+		ResSize:    w.responseBytes,
 		ClientIP:   clientIP,
 		Timestamp:  start,
 	}
@@ -201,7 +207,10 @@ func (s *Server) ReplayRequestAs(logID, accountID string) (*RequestLog, error) {
 	// the replay reaches the local app exactly as the original did.
 	// The logged Path is the decoded one, so re-escape it: a path with "%3F" or
 	// "%zz" must not turn into a query split or an unparsable URL.
-	target := (&url.URL{Path: original.Path, RawQuery: original.Query}).String()
+	target := (&url.URL{
+		Path: original.Path, RawPath: original.rawPath,
+		RawQuery: original.Query, ForceQuery: original.forceQuery,
+	}).String()
 	req, err := http.NewRequestWithContext(context.Background(), original.Method, target, nil)
 	if err != nil {
 		return nil, fmt.Errorf("replay: cannot rebuild the request: %w", err)
@@ -215,6 +224,7 @@ func (s *Server) ReplayRequestAs(logID, accountID string) (*RequestLog, error) {
 	}
 
 	// Open stream and forward
+	start := time.Now()
 	stream, err := session.Mux.OpenStream()
 	if err != nil {
 		return nil, fmt.Errorf("open stream: %w", err)
@@ -237,15 +247,23 @@ func (s *Server) ReplayRequestAs(logID, accountID string) (*RequestLog, error) {
 		return nil, fmt.Errorf("write request: %w", err)
 	}
 
-	respData, err := io.ReadAll(io.LimitReader(stream, 64*1024*1024))
+	const maxReplayResponseSize = 64 * 1024 * 1024
+	respData, err := io.ReadAll(io.LimitReader(stream, maxReplayResponseSize+1))
 	if err != nil {
 		return nil, fmt.Errorf("read response: %w", err)
+	}
+	if len(respData) > maxReplayResponseSize {
+		return nil, fmt.Errorf("replay response exceeds %d bytes", maxReplayResponseSize)
 	}
 	resp, err := DeserializeResponseFor(respData, req)
 	if err != nil {
 		return nil, fmt.Errorf("deserialize: %w", err)
 	}
 	defer resp.Body.Close()
+	responseSize, err := io.Copy(io.Discard, resp.Body)
+	if err != nil {
+		return nil, fmt.Errorf("read response body: %w", err)
+	}
 
 	resHeaders := make(map[string]string)
 	for k := range resp.Header {
@@ -259,11 +277,14 @@ func (s *Server) ReplayRequestAs(logID, accountID string) (*RequestLog, error) {
 		Method:     original.Method,
 		Path:       original.Path,
 		Query:      original.Query,
+		rawPath:    original.rawPath,
+		forceQuery: original.forceQuery,
 		Host:       original.Host,
 		StatusCode: resp.StatusCode,
-		Duration:   0,
+		Duration:   time.Since(start),
 		ReqHeaders: original.ReqHeaders,
 		ResHeaders: resHeaders,
+		ResSize:    responseSize,
 		ClientIP:   "replay",
 		Timestamp:  time.Now(),
 	}

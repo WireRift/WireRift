@@ -44,6 +44,8 @@ func (s *Settings) Load() Saved {
 	defer s.mu.Unlock()
 	var v Saved
 	if data, err := os.ReadFile(s.path); err == nil {
+		// Keep what could be read: the next Save rewrites the whole file, so
+		// dropping the rest here would erase a good server and token.
 		_ = json.Unmarshal(data, &v)
 	}
 	return v

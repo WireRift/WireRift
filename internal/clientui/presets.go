@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 )
 
 // maxPresets and maxPresetName keep the settings file small.
@@ -26,7 +27,7 @@ func (m *Manager) Presets() []Preset {
 // SavePreset stores p, replacing a preset of the same name.
 func (m *Manager) SavePreset(p Preset) error {
 	p.Name = strings.TrimSpace(p.Name)
-	if p.Name == "" || len(p.Name) > maxPresetName {
+	if p.Name == "" || utf8.RuneCountInString(p.Name) > maxPresetName {
 		return fmt.Errorf("give the preset a name of 1-%d characters", maxPresetName)
 	}
 	if p.Type != "http" && p.Type != "tcp" {

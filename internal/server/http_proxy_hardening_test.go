@@ -116,3 +116,71 @@ func TestPublicHTTPURL(t *testing.T) {
 		}
 	}
 }
+
+func TestWriteResponseEventStreamMediaType(t *testing.T) {
+	for _, tc := range []struct {
+		contentType string
+		flush       bool
+	}{
+		{"text/event-stream", true},
+		{"Text/Event-Stream; charset=utf-8", true},
+		{"text/event-stream-extra", false},
+	} {
+		const event = "data: x\n\n"
+		resp := &http.Response{
+			StatusCode:    http.StatusOK,
+			Header:        http.Header{"Content-Type": {tc.contentType}},
+			ContentLength: int64(len(event)),
+			Body:          io.NopCloser(strings.NewReader(event)),
+		}
+		rec := httptest.NewRecorder()
+		if err := WriteResponse(rec, resp); err != nil {
+			t.Fatal(err)
+		}
+		if rec.Flushed != tc.flush {
+			t.Errorf("%q: flushed=%t, want %t", tc.contentType, rec.Flushed, tc.flush)
+		}
+	}
+}
+
+func TestWriteResponsePreservesTrailers(t *testing.T) {
+	const wire = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nTrailer: X-Check\r\n\r\n3\r\nabc\r\n0\r\nX-Check: ok\r\nX-Check: second\r\n\r\n"
+	resp, err := DeserializeResponse([]byte(wire))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	rec := httptest.NewRecorder()
+	if err := WriteResponse(rec, resp); err != nil {
+		t.Fatal(err)
+	}
+	result := rec.Result()
+	defer result.Body.Close()
+	if rec.Body.String() != "abc" {
+		t.Errorf("body = %q", rec.Body.String())
+	}
+	if got := result.Trailer.Values("X-Check"); len(got) != 2 || got[0] != "ok" || got[1] != "second" {
+		t.Errorf("trailers = %v, want [ok second]", got)
+	}
+	if got := result.Header.Get("X-Check"); got != "" {
+		t.Errorf("trailer sent as initial header: %q", got)
+	}
+}
+
+func TestWriteResponseUnannouncedTrailer(t *testing.T) {
+	const wire = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\nX-Check: ok\r\n\r\n"
+	resp, err := DeserializeResponse([]byte(wire))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	rec := httptest.NewRecorder()
+	if err := WriteResponse(rec, resp); err != nil {
+		t.Fatal(err)
+	}
+	result := rec.Result()
+	defer result.Body.Close()
+	if got := result.Trailer.Get("X-Check"); got != "ok" {
+		t.Errorf("unannounced trailer = %q, want ok", got)
+	}
+}

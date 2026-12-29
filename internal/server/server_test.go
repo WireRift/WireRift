@@ -4155,6 +4155,11 @@ func TestLogRequest(t *testing.T) {
 		customHeaders:  map[string]string{"X-Response": "resp-val"},
 	}
 	iw.WriteHeader(http.StatusOK)
+	for _, part := range []string{"hello", " world"} {
+		if _, err := io.WriteString(iw, part); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	start := time.Now().Add(-50 * time.Millisecond)
 	s.logRequest(tunnel, req, iw, "192.168.1.100", start)
@@ -4166,6 +4171,9 @@ func TestLogRequest(t *testing.T) {
 	}
 
 	log := logs[0]
+	if log.ResSize != int64(rec.Body.Len()) {
+		t.Errorf("logged %d response bytes, wrote %d", log.ResSize, rec.Body.Len())
+	}
 	if log.TunnelID != "tun-test-1" {
 		t.Errorf("TunnelID = %q, want tun-test-1", log.TunnelID)
 	}
@@ -5093,6 +5101,9 @@ func TestReplayRequestSuccess(t *testing.T) {
 	}
 	if replay == nil {
 		t.Fatal("replay should not be nil")
+	}
+	if replay.ResSize != 2 {
+		t.Errorf("replayed response size = %d, want 2", replay.ResSize)
 	}
 	if replay.StatusCode != 200 {
 		t.Errorf("StatusCode = %d, want 200", replay.StatusCode)

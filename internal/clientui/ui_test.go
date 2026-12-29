@@ -562,6 +562,14 @@ func TestMessageHandlesTextBinaryAndGzip(t *testing.T) {
 	zw.Write([]byte(strings.Repeat("compressed text ", 50)))
 	zw.Close()
 	h := http.Header{"Content-Encoding": {"gzip"}}
+	var empty bytes.Buffer
+	emptyWriter := gzip.NewWriter(&empty)
+	if err := emptyWriter.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got := message(h, empty.Bytes(), false); got.Binary || got.Body != "" || got.BodyBytes != empty.Len() {
+		t.Errorf("empty gzip preview: %+v", got)
+	}
 	if m := message(h, zb.Bytes(), false); !strings.HasPrefix(m.Body, "compressed text") {
 		t.Errorf("gzip should be decoded: %+v", m)
 	}
@@ -675,5 +683,33 @@ func TestPresets(t *testing.T) {
 	}
 	if err := off.DeletePreset("x"); err != nil || len(off.Presets()) != 0 {
 		t.Error("nil settings must be harmless")
+	}
+}
+
+// One bad field must not cost the user the others: saving a preset rewrites
+// the whole file.
+func TestSettingsKeepReadableFields(t *testing.T) {
+	s := NewSettings(filepath.Join(t.TempDir(), "ui.json"))
+	if err := os.WriteFile(s.path, []byte(`{"server":"demo","token":"tok","presets":42}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m := NewManager(client.Config{}, s, nil)
+	if err := m.SavePreset(Preset{Name: "web", TunnelSpec: TunnelSpec{Type: "http", Local: "3000"}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Load(); got.Server != "demo" || got.Token != "tok" || len(got.Presets) != 1 {
+		t.Errorf("after saving a preset: server %q, token %q, %d presets", got.Server, got.Token, len(got.Presets))
+	}
+}
+
+func TestPresetUnicodeName(t *testing.T) {
+	m := NewManager(client.Config{}, NewSettings(filepath.Join(t.TempDir(), "ui.json")), nil)
+	name := strings.Repeat("é", maxPresetName)
+	p := Preset{Name: name, TunnelSpec: TunnelSpec{Type: "http", Local: "3000"}}
+	if err := m.SavePreset(p); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.Presets(); len(got) != 1 || got[0].Name != name {
+		t.Errorf("preset name did not round-trip: %v", got)
 	}
 }

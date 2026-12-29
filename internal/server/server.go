@@ -413,6 +413,10 @@ type RequestLog struct {
 	ResSize    int64             `json:"res_size"`
 	ClientIP   string            `json:"client_ip"`
 	Timestamp  time.Time         `json:"timestamp"`
+
+	// Preserve the original URL spelling for replay without changing the dashboard JSON.
+	rawPath    string
+	forceQuery bool
 }
 
 // New creates a new server.

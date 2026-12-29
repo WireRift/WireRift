@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- HTTP trailers sent by the local app reach the visitor, including ones it did not announce in advance.
+- A WebSocket request whose `Connection` header is split over several lines is recognised.
+- Event streams are recognised by their exact media type in any letter case, so `Text/Event-Stream` is passed on at once too.
+- Request log: the response size is recorded; it was always 0.
+- Dashboard replay: the address is sent in its original spelling (`%2F`, a trailing `?`), duration and size are recorded, and a response that is incomplete or over 64 MB is reported as an error.
+- `wirerift ui`: requests that finish out of order, or arrive after a reconnect, no longer go missing from the traffic list or open the details of another request.
+- `wirerift ui`: a response that breaks off is shown with an error, in the traffic list and in a replay, and a shortened preview of a compressed body is marked as such.
+- `wirerift ui`: preset names may have 40 characters in any language; accented letters used to count double.
+- Client library: `WithHeaders` and `WithAllowedIPs` copy their values, so changing them later no longer alters the tunnel after a reconnect.
+
 ## [1.30.5] - 2026-12-27
 
 ### Fixed

@@ -2887,3 +2887,22 @@ func TestAutoSubdomainIsKeptAcrossReconnectAndFallsBackWhenTaken(t *testing.T) {
 		t.Errorf("tunnel after the name was taken = %v, want one tunnel on a new name", urls)
 	}
 }
+
+func TestTunnelOptionsKeepOriginalValuesForReconnect(t *testing.T) {
+	headers := map[string]string{"X-Project": "one"}
+	ips := []string{"192.0.2.1"}
+	var original proto.TunnelRequest
+	WithHeaders(headers)(&original)
+	WithAllowedIPs(ips)(&original)
+
+	// The caller reuses the inputs for a different tunnel.
+	headers["X-Project"] = "two"
+	ips[0] = "192.0.2.2"
+
+	if got := original.Headers["X-Project"]; got != "one" {
+		t.Errorf("original header changed to %q", got)
+	}
+	if got := original.AllowedIPs[0]; got != "192.0.2.1" {
+		t.Errorf("original IP changed to %q", got)
+	}
+}

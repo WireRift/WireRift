@@ -9,10 +9,12 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -1079,7 +1081,7 @@ func WithAuth(username, password string) HTTPOption {
 // WithHeaders sets custom headers.
 func WithHeaders(headers map[string]string) HTTPOption {
 	return func(req *proto.TunnelRequest) {
-		req.Headers = headers
+		req.Headers = maps.Clone(headers)
 	}
 }
 
@@ -1087,7 +1089,7 @@ func WithHeaders(headers map[string]string) HTTPOption {
 // Only requests from these IPs will be allowed. Supports CIDR notation.
 func WithAllowedIPs(ips []string) HTTPOption {
 	return func(req *proto.TunnelRequest) {
-		req.AllowedIPs = ips
+		req.AllowedIPs = slices.Clone(ips)
 	}
 }
 
@@ -1211,11 +1213,17 @@ func (c *Client) handleHTTPStream(stream *mux.Stream) {
 
 	if rec != nil {
 		rec.wrapResponse(resp)
-		defer rec.finish(nil)
+		defer func() { rec.finish(err) }()
+	}
+
+	// Keep a shared map so trailers discovered while reading the body are
+	// visible to the response writer after it has sent the headers.
+	if resp.Trailer == nil && len(resp.TransferEncoding) > 0 {
+		resp.Trailer = make(http.Header)
 	}
 
 	// Write response back through stream
-	_ = resp.Write(stream)
+	err = resp.Write(stream)
 }
 
 // keepNoUserAgent stops the Go HTTP stack from inventing a User-Agent for a

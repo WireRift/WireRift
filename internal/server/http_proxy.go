@@ -272,6 +272,21 @@ func writeResponseIdle(w http.ResponseWriter, resp *http.Response, idle time.Dur
 		}
 	}
 
+	// Trailer values become available as the body is consumed.
+	declaredTrailers := make(map[string]bool, len(resp.Trailer))
+	for key := range resp.Trailer {
+		declaredTrailers[key] = true
+		w.Header().Add("Trailer", key)
+	}
+	defer func() {
+		for key, values := range resp.Trailer {
+			if !declaredTrailers[key] {
+				key = http.TrailerPrefix + key
+			}
+			w.Header()[key] = values
+		}
+	}()
+
 	// Write status code
 	w.WriteHeader(resp.StatusCode)
 
@@ -306,7 +321,8 @@ func writeResponseIdle(w http.ResponseWriter, resp *http.Response, idle time.Dur
 }
 
 func isEventStream(resp *http.Response) bool {
-	return strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream")
+	mediaType, _, _ := strings.Cut(resp.Header.Get("Content-Type"), ";")
+	return strings.EqualFold(strings.TrimSpace(mediaType), "text/event-stream")
 }
 
 // IsWebSocketRequest checks if a request is a WebSocket upgrade per RFC 6455.
@@ -315,9 +331,11 @@ func IsWebSocketRequest(r *http.Request) bool {
 		return false
 	}
 	// Connection header must contain "upgrade" (RFC 6455 Section 4.2.1)
-	for _, v := range strings.Split(r.Header.Get("Connection"), ",") {
-		if strings.EqualFold(strings.TrimSpace(v), "upgrade") {
-			return true
+	for _, line := range r.Header.Values("Connection") {
+		for _, v := range strings.Split(line, ",") {
+			if strings.EqualFold(strings.TrimSpace(v), "upgrade") {
+				return true
+			}
 		}
 	}
 	return false

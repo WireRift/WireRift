@@ -60,3 +60,13 @@ func TestSerializeRequestOmitsHostWhenAbsent(t *testing.T) {
 		t.Errorf("Host header synthesized for Host-less request:\n%s", s)
 	}
 }
+
+func TestWebSocketRepeatedConnection(t *testing.T) {
+	r := &http.Request{Header: http.Header{
+		"Upgrade":    {"websocket"},
+		"Connection": {"keep-alive", "Upgrade"},
+	}}
+	if !IsWebSocketRequest(r) {
+		t.Error("missed Upgrade in the second Connection field")
+	}
+}
