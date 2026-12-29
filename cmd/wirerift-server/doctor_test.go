@@ -300,9 +300,11 @@ func TestRunServerDoctor(t *testing.T) {
 	}
 	_, dashPort, _ := net.SplitHostPort(free())
 	t.Setenv("WIRERIFT_DOMAIN", "")
+	// Below every system's ephemeral range, or a connection of a test running
+	// in parallel can hold the first port at that moment.
 	args := []string{
 		"-control", free(), "-http", free(), "-https", free(),
-		"-dashboard-port", dashPort, "-domain", "myapp.test", "-tcp-ports", "47100-47110",
+		"-dashboard-port", dashPort, "-domain", "myapp.test", "-tcp-ports", "19100-19110",
 		"-cert-dir", filepath.Join(t.TempDir(), "certs"), "-ca-dir", filepath.Join(t.TempDir(), "ca"),
 	}
 	var out bytes.Buffer
