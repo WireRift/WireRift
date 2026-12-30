@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.30.8] - 2026-12-31
+
+### Changed
+- Dashboard: a request that had a body can no longer be replayed or exported as cURL. The server does not keep request bodies, so it used to be sent without one.
+
+### Fixed
+- Headers that only describe the connection to the local app (`Connection` and those it names, `Keep-Alive`, `Upgrade` and similar) are no longer passed on with its response.
+- The headers of an event stream reach the visitor at once instead of with the first event, and a visitor who has left a streaming response is noticed sooner.
+- WebSocket: a local app can still send its last data after the visitor has finished sending, and the server ends the stream as soon as the visitor cannot be reached. Update the server together with the clients: with an older server, an app that only sends may keep a connection of a departed visitor open.
+- Error pages: `Accept` is read properly, so `text/html;q=0` gets plain text.
+- A `-domain` with a trailing dot works.
+- The token file is reloaded also when a change keeps its size and time.
+- `Bearer` and `Basic` in the `Authorization` header are accepted in any letter case.
+- Dashboard: exporting from a filtered list picks the right request, the cURL command has the full address, logging out stops all background requests, latency percentiles are right for few requests, and byte rates below 1 are shown.
+- `wirerift ui`: disconnecting cancels a connection attempt that is still running; clearing the list or selecting quickly no longer shows old or duplicate rows; a login that cannot be saved is reported; an allow-list without any address is refused; addresses with an IPv6 zone work; cut-off text is no longer shown as binary.
+- `wirerift ui`: a replay leaves out headers that belong to the visitor's connection, and "Copy as curl" gives the same request, or says why it cannot.
+- `wirerift.yaml`: a comment after `tunnels:` is accepted.
+- `wirerift-server`: arguments after `--` are not taken for options, and `doctor` accepts a certificate directory whose parents do not exist yet. `wirerift-backup`: asking for help ends with exit code 0.
+- Local development CA: Firefox profiles are found also when the home directory has special characters such as `[`.
+
 ## [1.30.7] - 2026-12-30
 
 ### Fixed
