@@ -354,7 +354,11 @@ func (s *Server) forwardWebSocket(w http.ResponseWriter, r *http.Request, sessio
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		io.Copy(conn, stream)
+		if _, err := io.Copy(conn, stream); err != nil {
+			// The visitor is gone. The client half-closes on EOF, so only a
+			// reset tells a local app that keeps pushing to stop.
+			_ = stream.Reset()
+		}
 		conn.Close()
 	}()
 	go func() {
@@ -385,7 +389,7 @@ func extractSubdomain(host, domain string) string {
 	host = strings.TrimSuffix(strings.ToLower(host), ".")
 
 	// Check if host ends with domain
-	suffix := "." + strings.ToLower(domain)
+	suffix := "." + strings.TrimSuffix(strings.ToLower(domain), ".")
 	if len(host) <= len(suffix) {
 		return ""
 	}

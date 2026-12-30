@@ -678,6 +678,7 @@ func loadConfig(path string) (*ConfigFile, error) {
 // For full YAML support, use wirerift.json instead.
 func loadYAMLConfig(data []byte, cfg *ConfigFile) (*ConfigFile, error) {
 	lines := strings.Split(string(data), "\n")
+	const tunnelsSection = "tunnels"
 	currentSection := ""
 	tunnelIdx := -1
 
@@ -688,8 +689,8 @@ func loadYAMLConfig(data []byte, cfg *ConfigFile) (*ConfigFile, error) {
 			continue
 		}
 
-		if line == "tunnels:" {
-			currentSection = "tunnels"
+		if key, value, ok := strings.Cut(line, ":"); ok && key == tunnelsSection && stripYAMLValue(value) == "" {
+			currentSection = tunnelsSection
 			continue
 		}
 
@@ -697,7 +698,7 @@ func loadYAMLConfig(data []byte, cfg *ConfigFile) (*ConfigFile, error) {
 			currentSection = ""
 		}
 
-		if currentSection == "tunnels" && strings.HasPrefix(line, "- ") {
+		if currentSection == tunnelsSection && strings.HasPrefix(line, "- ") {
 			cfg.Tunnels = append(cfg.Tunnels, TunnelConfig{})
 			tunnelIdx++
 			line = strings.TrimPrefix(line, "- ")
@@ -710,7 +711,7 @@ func loadYAMLConfig(data []byte, cfg *ConfigFile) (*ConfigFile, error) {
 		key := strings.TrimSpace(parts[0])
 		value := stripYAMLValue(parts[1])
 
-		if currentSection == "tunnels" && tunnelIdx >= 0 {
+		if currentSection == tunnelsSection && tunnelIdx >= 0 {
 			switch key {
 			case "type":
 				cfg.Tunnels[tunnelIdx].Type = value
@@ -742,7 +743,7 @@ func loadYAMLConfig(data []byte, cfg *ConfigFile) (*ConfigFile, error) {
 				return nil, fmt.Errorf("line %d: unknown tunnel field %q", lineNo+1, key)
 			}
 		} else {
-			if currentSection == "tunnels" {
+			if currentSection == tunnelsSection {
 				return nil, fmt.Errorf("line %d: tunnel field %q appears before a list item", lineNo+1, key)
 			}
 			switch key {

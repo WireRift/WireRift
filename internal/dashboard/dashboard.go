@@ -318,7 +318,7 @@ func (d *Dashboard) authMiddleware(next http.HandlerFunc) http.HandlerFunc {
 		}
 
 		parts := strings.SplitN(authz, " ", 2)
-		if len(parts) != 2 || parts[0] != "Bearer" {
+		if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") {
 			d.guard.fail(ip)
 			d.jsonError(w, "Invalid authorization", http.StatusUnauthorized)
 			return
@@ -1268,6 +1268,8 @@ function logout(){
     apiToken = '';
     if(statsInterval){ clearInterval(statsInterval); statsInterval = null; }
     if(reqInterval){ clearInterval(reqInterval); reqInterval = null; }
+    if(adminInterval){ clearInterval(adminInterval); adminInterval = null; }
+    if(cnTimer){ clearInterval(cnTimer); cnTimer = null; }
     if(uptimeTimer){ clearInterval(uptimeTimer); uptimeTimer = null; }
     if(animFrame){ cancelAnimationFrame(animFrame); animFrame = null; }
     showLogin();
@@ -1352,7 +1354,7 @@ function fmtBytes(b){
     if(!b || b === 0) return '0 B';
     var k = 1024;
     var sizes = ['B','KB','MB','GB','TB','PB'];
-    var i = Math.floor(Math.log(b) / Math.log(k));
+    var i = Math.max(0, Math.floor(Math.log(b) / Math.log(k)));
     if(i >= sizes.length) i = sizes.length - 1;
     return (b / Math.pow(k, i)).toFixed(1) + ' ' + sizes[i];
 }
@@ -1784,7 +1786,7 @@ function renderRequests(){
         c7.appendChild(rpBtn);
         c7.appendChild(document.createTextNode(' '));
         var curlBtn = document.createElement('button'); curlBtn.className = 'btn-sm'; curlBtn.textContent = 'cURL';
-        (function(ix){ curlBtn.onclick = function(e){ e.stopPropagation(); exportCurl(ix); }; })(idx);
+        (function(ix){ curlBtn.onclick = function(e){ e.stopPropagation(); exportCurl(ix); }; })(requestsCache.indexOf(r));
         c7.appendChild(curlBtn);
         tr.appendChild(c7);
 
@@ -1827,7 +1829,7 @@ function renderRequests(){
         (function(rid){ rpBtn2.onclick = function(){ replayReq(rid); }; })(r.id);
         acts.appendChild(rpBtn2);
         var curlBtn2 = document.createElement('button'); curlBtn2.className = 'btn-sm'; curlBtn2.textContent = 'Export cURL';
-        (function(ix){ curlBtn2.onclick = function(){ exportCurl(ix); }; })(idx);
+        (function(ix){ curlBtn2.onclick = function(){ exportCurl(ix); }; })(requestsCache.indexOf(r));
         acts.appendChild(curlBtn2);
         inner.appendChild(acts);
 
@@ -1895,6 +1897,7 @@ function shSingle(s){
 function exportCurl(index){
     var r = requestsCache[index];
     if(!r){ toast('Request not found', 'er'); return; }
+    if(r.req_size){ toast('The request body was not captured, so it cannot be exported faithfully.', 'er'); return; }
     var cmd = 'curl -X ' + shSingle(r.method || 'GET');
     if(r.req_headers){
         var hKeys = Object.keys(r.req_headers);
@@ -1907,6 +1910,13 @@ function exportCurl(index){
         cmd += ' -d ' + shSingle(body);
     }
     var replayUrl = r.path || '/';
+    if(!/^https?:\/\//i.test(replayUrl)){
+        var tunnel = tunnelsCache.find(function(t){ return t.id === r.tunnel_id; });
+        if(!tunnel || !/^https?:\/\//i.test(tunnel.url || '')){ toast('The tunnel address is unavailable.', 'er'); return; }
+        var origin = new URL(tunnel.url);
+        if(r.host) origin.host = r.host;
+        replayUrl = origin.origin + (replayUrl.charAt(0) === '/' ? replayUrl : '/' + replayUrl);
+    }
     if(r.query){
         replayUrl += (replayUrl.indexOf('?') >= 0 ? '&' : '?') + r.query;
     }

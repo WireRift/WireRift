@@ -97,9 +97,10 @@ func TestExportCurlGeneratedCommandIsShellSafe(t *testing.T) {
 	stubs := `var generated = [];
 function copyToClipboard(cmd){ generated.push(cmd); }
 function toast(){}
+var tunnelsCache = [{id:'fixture',url:'http://127.0.0.1:1'}];
 var requestsCache = [
-  { method: 'GET', path: '/ok', query: 'q=1', req_headers: { 'X-Benign': 'hello' } },
-  { method: 'GET', path: '/x', query: "'; echo PWNED_QUERY > pwned-query.txt; echo '", req_headers: { 'X-Exploit': "'; echo PWNED_MARKER > pwned.txt; echo '" } }
+  { tunnel_id: 'fixture', method: 'GET', path: '/ok', query: 'q=1', req_headers: { 'X-Benign': 'hello' } },
+  { tunnel_id: 'fixture', method: 'GET', path: '/x', query: "'; echo PWNED_QUERY > pwned-query.txt; echo '", req_headers: { 'X-Exploit': "'; echo PWNED_MARKER > pwned.txt; echo '" } }
 ];
 `
 	js := servedDashboardJS(t)

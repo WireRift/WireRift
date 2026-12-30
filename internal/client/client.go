@@ -1277,9 +1277,14 @@ func (c *Client) handleUpgradeStream(stream *mux.Stream, reader *bufio.Reader, r
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		in, _ = io.Copy(localConn, stream)
+		var copyErr error
+		in, copyErr = io.Copy(localConn, stream)
 		in += pre
-		localConn.Close()
+		if copyErr != nil {
+			localConn.Close()
+		} else if tc, ok := localConn.(*net.TCPConn); ok {
+			_ = tc.CloseWrite()
+		}
 	}()
 	go func() {
 		defer wg.Done()

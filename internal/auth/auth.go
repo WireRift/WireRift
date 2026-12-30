@@ -33,7 +33,7 @@ type Token struct {
 
 // IsExpired returns true if the token has expired.
 func (t *Token) IsExpired() bool {
-	return !t.ExpiresAt.IsZero() && time.Now().After(t.ExpiresAt)
+	return !t.ExpiresAt.IsZero() && !time.Now().Before(t.ExpiresAt)
 }
 
 // Account represents a user account.
@@ -310,7 +310,7 @@ func (m *Manager) Middleware() func(http.Handler) http.Handler {
 			}
 
 			parts := strings.SplitN(auth, " ", 2)
-			if len(parts) != 2 || parts[0] != "Bearer" {
+			if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") {
 				http.Error(w, "Invalid authorization header", http.StatusUnauthorized)
 				return
 			}
@@ -338,7 +338,7 @@ func BasicAuth(username, password string) func(http.Handler) http.Handler {
 			}
 
 			parts := strings.SplitN(auth, " ", 2)
-			if len(parts) != 2 || parts[0] != "Basic" {
+			if len(parts) != 2 || !strings.EqualFold(parts[0], "Basic") {
 				http.Error(w, "Invalid authorization", http.StatusUnauthorized)
 				return
 			}

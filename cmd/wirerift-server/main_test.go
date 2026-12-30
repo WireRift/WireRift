@@ -778,15 +778,13 @@ func TestNormalizeArgsFlagAtEnd(t *testing.T) {
 func TestNormalizeArgsDoubleDashAtEnd(t *testing.T) {
 	args := normalizeArgs([]string{"-v", "--"})
 
-	// Should just have -v, nothing after --
+	// Preserve -- so the flag parser stops before following positional values.
 	foundV := false
 	for _, a := range args {
 		if a == "-v" {
 			foundV = true
 		}
-		if a == "--" {
-			t.Errorf("Expected -- to be consumed, got %v", args)
-		}
+
 	}
 	if !foundV {
 		t.Errorf("Expected -v in args, got %v", args)
@@ -809,8 +807,8 @@ func TestNormalizeArgsFlagValueAtEnd(t *testing.T) {
 func TestNormalizeArgsDoubleDashSeparatorOnly(t *testing.T) {
 	args := normalizeArgs([]string{"--"})
 
-	// Should be empty
-	if len(args) != 0 {
-		t.Errorf("Expected empty args, got %v", args)
+	// Preserve the delimiter for flag.FlagSet.Parse.
+	if len(args) != 1 || args[0] != "--" {
+		t.Errorf("Expected delimiter, got %v", args)
 	}
 }

@@ -93,3 +93,60 @@ func TestReplayDoesNotInventUserAgent(t *testing.T) {
 		t.Errorf("replay invented User-Agent %q", got)
 	}
 }
+
+type replayHeaderTransport struct{ seen http.Header }
+
+func (tr *replayHeaderTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	tr.seen = req.Header.Clone()
+	return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: http.NoBody}, nil
+}
+
+func TestReplayDropsConnectionFields(t *testing.T) {
+	tr := &replayHeaderTransport{}
+	old := http.DefaultTransport
+	http.DefaultTransport = tr
+	defer func() { http.DefaultTransport = old }()
+	m := NewManager(client.DefaultConfig(), nil, nil)
+	m.record(client.Exchange{Kind: "http", Method: "GET", Path: "/", LocalAddr: "example.invalid",
+		ReqHeader: http.Header{"Connection": {"X-Temporary"}, "X-Temporary": {"local"}, "X-Keep": {"kept"}}})
+	if result, err := m.Replay(1); err != nil || result.Error != "" {
+		t.Fatalf("replay failed: %v, %v", err, result.Error)
+	}
+	if got := tr.seen.Get("X-Temporary"); got != "" {
+		t.Errorf("connection-scoped field forwarded: %q", got)
+	}
+	if got := tr.seen.Get("X-Keep"); got != "kept" {
+		t.Errorf("ordinary header lost: %q", got)
+	}
+}
+
+func TestHTTPOptionsRejectEmptyAllowList(t *testing.T) {
+	if _, err := httpOptions(TunnelSpec{Allow: "192.0.2.1"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, allow := range []string{",", ", ,", ", , ,"} {
+		if _, err := httpOptions(TunnelSpec{Allow: allow}, nil); err == nil {
+			t.Errorf("allow-list %q was accepted without any address", allow)
+		}
+	}
+}
+
+func TestMessageRejectsControlCharacters(t *testing.T) {
+	for _, body := range []string{"a\x00b", "a\x7fb", "a\u0080b"} {
+		if got := message(nil, []byte(body), false); !got.Binary {
+			t.Errorf("control characters classified as text: %q", body)
+		}
+	}
+	for _, body := range []string{"hello\nworld", "hello\tworld", "日本語"} {
+		if got := message(nil, []byte(body), false); got.Binary || got.Body != body {
+			t.Errorf("valid text lost: %q", body)
+		}
+	}
+}
+
+func TestTruncatedUTF8PreviewKeepsText(t *testing.T) {
+	got := message(nil, []byte{'a', 0xe2}, true)
+	if got.Binary || got.Body != "a" || !got.Truncated || got.BodyBytes != 2 {
+		t.Errorf("truncated text prefix: %+v", got)
+	}
+}

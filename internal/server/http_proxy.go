@@ -261,12 +261,25 @@ func WriteResponse(w http.ResponseWriter, resp *http.Response) error {
 
 // writeResponseIdle is WriteResponse with an idle write deadline (0 = none).
 func writeResponseIdle(w http.ResponseWriter, resp *http.Response, idle time.Duration) error {
+	if resp.Body != nil {
+		defer resp.Body.Close()
+	}
 	if idle > 0 {
 		w = newDeadlineWriter(w, idle)
 	}
 
-	// Copy headers
+	// A backend connection's fields do not describe the visitor connection.
+	hopFields := map[string]bool{"Connection": true, "Proxy-Connection": true, "Keep-Alive": true, "Proxy-Authenticate": true, "Proxy-Authorization": true, "Te": true, "Trailer": true, "Transfer-Encoding": true, "Upgrade": true}
+	for _, line := range resp.Header.Values("Connection") {
+		for _, field := range strings.Split(line, ",") {
+			hopFields[http.CanonicalHeaderKey(strings.TrimSpace(field))] = true
+		}
+	}
+	// Copy end-to-end headers.
 	for key, values := range resp.Header {
+		if hopFields[http.CanonicalHeaderKey(key)] {
+			continue
+		}
 		for _, value := range values {
 			w.Header().Add(key, value)
 		}
@@ -289,24 +302,30 @@ func writeResponseIdle(w http.ResponseWriter, resp *http.Response, idle time.Dur
 
 	// Write status code
 	w.WriteHeader(resp.StatusCode)
+	if isEventStream(resp) {
+		if err := http.NewResponseController(w).Flush(); err != nil && !errors.Is(err, http.ErrNotSupported) {
+			return err
+		}
+	}
 
 	// Copy body. When the length is not declared (chunked, close-delimited,
 	// SSE) flush after every chunk so data reaches the visitor immediately.
 	if resp.Body != nil {
-		defer resp.Body.Close()
-		flusher, _ := w.(http.Flusher)
-		if flusher == nil || (resp.ContentLength >= 0 && !isEventStream(resp)) {
+		if resp.ContentLength >= 0 && !isEventStream(resp) {
 			_, err := io.Copy(w, resp.Body)
 			return err
 		}
 		buf := make([]byte, 32*1024)
+		rc := http.NewResponseController(w)
 		for {
 			n, rerr := resp.Body.Read(buf)
 			if n > 0 {
 				if _, werr := w.Write(buf[:n]); werr != nil {
 					return werr
 				}
-				flusher.Flush()
+				if err := rc.Flush(); err != nil && !errors.Is(err, http.ErrNotSupported) {
+					return err
+				}
 			}
 			if rerr == io.EOF {
 				return nil
@@ -364,7 +383,9 @@ func (d *deadlineWriter) WriteHeader(code int) { d.extend(); d.ResponseWriter.Wr
 
 func (d *deadlineWriter) Write(p []byte) (int, error) { d.extend(); return d.ResponseWriter.Write(p) }
 
-func (d *deadlineWriter) Flush() { d.extend(); _ = d.rc.Flush() }
+func (d *deadlineWriter) Flush() { _ = d.FlushError() }
+
+func (d *deadlineWriter) FlushError() error { d.extend(); return d.rc.Flush() }
 
 // Unwrap exposes the underlying writer to http.ResponseController.
 func (d *deadlineWriter) Unwrap() http.ResponseWriter { return d.ResponseWriter }

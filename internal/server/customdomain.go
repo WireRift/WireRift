@@ -78,7 +78,7 @@ func normalizeCustomDomain(domain, baseDomain string) (string, error) {
 			}
 		}
 	}
-	if base := strings.ToLower(baseDomain); base != "" && (d == base || strings.HasSuffix(d, "."+base)) {
+	if base := strings.TrimSuffix(strings.ToLower(baseDomain), "."); base != "" && (d == base || strings.HasSuffix(d, "."+base)) {
 		return "", fmt.Errorf("%w: %q is under this server's own domain; use a subdomain instead", ErrCustomDomain, d)
 	}
 	return d, nil

@@ -78,3 +78,10 @@ func TestDoListRefusesOversizedAnswer(t *testing.T) {
 func TestDoListInvalidAddress(t *testing.T) {
 	assertErrContains(t, doList([]string{"wirerift", "list", "-server", "bad host%zz"}), "invalid dashboard URL")
 }
+
+func TestYAMLCommentAfterTunnelsKey(t *testing.T) {
+	cfg, err := loadYAMLConfig([]byte("tunnels: # mine\n  - type: http\n    local_port: 8080\n"), &ConfigFile{})
+	if err != nil || len(cfg.Tunnels) != 1 {
+		t.Errorf("%d tunnels, err=%v", len(cfg.Tunnels), err)
+	}
+}

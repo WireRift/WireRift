@@ -603,7 +603,7 @@ func (m *Manager) normalizeHost(name string) (string, error) {
 			}
 		}
 	}
-	base := strings.ToLower(m.config.Domain)
+	base := strings.TrimSuffix(strings.ToLower(m.config.Domain), ".")
 	if base != "" && host == base {
 		return host, nil // the base domain itself is always served
 	}

@@ -188,15 +188,15 @@ func (t *Trust) nssDBs() []string {
 		}
 	}
 	add(filepath.Join(t.Home, ".pki", "nssdb"))
-	for _, pattern := range []string{
-		filepath.Join(t.Home, ".mozilla", "firefox", "*"),
-		filepath.Join(t.Home, "snap", "firefox", "common", ".mozilla", "firefox", "*"),
-		filepath.Join(t.Home, ".var", "app", "org.mozilla.firefox", ".mozilla", "firefox", "*"),
-		filepath.Join(t.Home, "Library", "Application Support", "Firefox", "Profiles", "*"),
+	for _, parent := range []string{
+		filepath.Join(t.Home, ".mozilla", "firefox"),
+		filepath.Join(t.Home, "snap", "firefox", "common", ".mozilla", "firefox"),
+		filepath.Join(t.Home, ".var", "app", "org.mozilla.firefox", ".mozilla", "firefox"),
+		filepath.Join(t.Home, "Library", "Application Support", "Firefox", "Profiles"),
 	} {
-		matches, _ := filepath.Glob(pattern)
-		for _, m := range matches {
-			add(m)
+		entries, _ := os.ReadDir(parent)
+		for _, entry := range entries {
+			add(filepath.Join(parent, entry.Name()))
 		}
 	}
 	return dirs

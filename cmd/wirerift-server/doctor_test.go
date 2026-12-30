@@ -122,9 +122,12 @@ func TestCheckCertDir(t *testing.T) {
 		t.Error("doctor created the certificate directory")
 	}
 	r, out = newReport()
-	checkCertDir(r, missing) // parent does not exist either
-	if r.Failures != 1 {
-		t.Errorf("unwritable parent: %s", out.String())
+	checkCertDir(r, missing) // MkdirAll can create every missing component.
+	if r.Failures != 0 || !strings.Contains(out.String(), "will be created") {
+		t.Errorf("nested missing directory: %s", out.String())
+	}
+	if _, err := os.Stat(missing); !os.IsNotExist(err) {
+		t.Error("doctor created the nested directory")
 	}
 
 	// A file instead of a directory.

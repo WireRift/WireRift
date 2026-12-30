@@ -1,6 +1,7 @@
 package server
 
 import (
+	"math"
 	"net"
 	"net/http"
 	"os"
@@ -376,11 +377,11 @@ func (s *Server) latencySummary(total uint64) (avg, p50, p95, p99 float64, bucke
 		if sum == 0 {
 			return 0
 		}
-		target := uint64(float64(sum) * q)
+		target := uint64(math.Ceil(float64(sum) * q))
 		var c uint64
 		for i, n := range counts {
 			c += n
-			if c > target || (c == sum && c >= target) {
+			if c >= target {
 				if i < len(httpDurationBounds) {
 					return httpDurationBounds[i] * 1000
 				}

@@ -34,7 +34,7 @@ func (s *Server) heldBy(subdomain string) (accountID string, held bool) {
 		return "", false
 	}
 	h := v.(heldName)
-	if time.Now().After(h.until) {
+	if !time.Now().Before(h.until) {
 		s.held.CompareAndDelete(subdomain, h)
 		return "", false
 	}
@@ -45,7 +45,7 @@ func (s *Server) heldBy(subdomain string) (accountID string, held bool) {
 func (s *Server) sweepHeld() {
 	now := time.Now()
 	s.held.Range(func(k, v any) bool {
-		if now.After(v.(heldName).until) {
+		if !now.Before(v.(heldName).until) {
 			s.held.CompareAndDelete(k, v)
 		}
 		return true

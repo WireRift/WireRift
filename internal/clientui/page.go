@@ -147,12 +147,14 @@ function renderTunnels(list){
   });
   $('tbTunnels').innerHTML=h;$('noTunnels').classList.toggle('hide',list.length>0);
 }
+var trafficPending=false,trafficGeneration=0;
 function poll(){api('GET','/api/state').then(renderState).catch(function(e){$('pill').textContent='UI stopped';$('pill').className='pill bad'});
-  if(!$('pause').checked)api('GET','/api/traffic?since='+lastId).then(function(r){
+  if(!$('pause').checked&&!trafficPending){trafficPending=true;var generation=trafficGeneration;api('GET','/api/traffic?since='+lastId).then(function(r){
+    if(generation!==trafficGeneration)return;
     if(r.last<lastId){rows=[];selected=0}
     if(r.rows&&r.rows.length){rows=rows.concat(r.rows).slice(-500)}
     lastId=r.last;if(r.rows&&r.rows.length)renderTraffic();$('nTraffic').textContent=rows.length;
-  }).catch(function(){});
+  }).catch(function(){}).then(function(){trafficPending=false});}
 }
 $('connectBtn').onclick=function(){
   $('connErr').textContent='';var b=$('connectBtn');b.disabled=true;
@@ -221,35 +223,46 @@ function renderTraffic(){
   $('tbTraffic').innerHTML=h;$('noTraffic').classList.toggle('hide',rows.length>0);
 }
 $('filter').oninput=renderTraffic;$('statusF').onchange=renderTraffic;
-$('clearBtn').onclick=function(){api('DELETE','/api/traffic').then(function(){rows=[];lastId=0;selected=0;$('detail').classList.add('hide');renderTraffic();$('nTraffic').textContent=0;poll()})};
+$('clearBtn').onclick=function(){api('DELETE','/api/traffic').then(function(){trafficGeneration++;rows=[];lastId=0;selected=0;$('detail').classList.add('hide');renderTraffic();$('nTraffic').textContent=0;poll()})};
 $('tbTraffic').onclick=function(e){var tr=e.target.closest('tr');if(!tr)return;selected=parseInt(tr.dataset.id,10);renderTraffic();showDetail(selected)};
 function kv(h){var o='';Object.keys(h||{}).sort().forEach(function(k){o+='<div><span>'+esc(k)+'</span><span>'+esc(h[k].join(', '))+'</span></div>'});return o||'<div><span>(none)</span></div>'}
 function body(m){
-  if(m.binary)return'<pre>binary data, '+m.body_bytes+' bytes kept</pre>';
-  if(!m.body)return'<pre>(empty)</pre>';
+  var note=m.truncated?'<div class="note">Only the first part of the body is kept.</div>':'';
+  if(m.binary)return'<pre>binary data, '+m.body_bytes+' bytes kept</pre>'+note;
+  if(!m.body)return'<pre>(empty)</pre>'+note;
   var t=m.body,ct=((m.headers['Content-Type']||[])[0]||'').toLowerCase();
   if(ct.indexOf('json')>=0){try{t=JSON.stringify(JSON.parse(t),null,2)}catch(e){}}
-  return'<pre>'+esc(t)+'</pre>'+(m.truncated?'<div class="note">Only the first part of the body is kept.</div>':'');
+  return'<pre>'+esc(t)+'</pre>'+note;
 }
-var cur=null;
+var cur=null,detailRequest=0;
 function showDetail(id){
+  var request=++detailRequest;
   api('GET','/api/traffic/'+id).then(function(d){
+    if(request!==detailRequest||selected!==id)return;
     cur=d;var el=$('detail');el.classList.remove('hide');
     var head=d.kind==='http'?esc(d.method)+' '+esc(d.path):(d.kind==='tcp'?'TCP connection':'WebSocket '+esc(d.path));
     var st=d.error?'<span class="s5">local service unreachable: '+esc(d.error)+'</span>':(d.status?'<span class="'+sc(d)+'">'+d.status+'</span>':'');
     el.innerHTML='<div class="ttl">'+head+' '+st+'</div><div class="note" style="margin:0 0 .75rem">'+esc(new Date(d.time).toLocaleString())+' &middot; '+d.ms+' ms &middot; '+fb(d.bytes_in)+' in, '+fb(d.bytes_out)+' out &middot; via '+esc(d.tunnel)+' &rarr; '+esc(d.local)+(d.remote?' &middot; from '+esc(d.remote):'')+'</div>'
      +(d.kind==='http'?'<div class="row" style="margin-bottom:.75rem"><button class="s" id="replayBtn">Replay to local service</button><button class="s" id="curlBtn">Copy as curl</button></div><div id="replayOut"></div>':'')
      +(d.kind==='tcp'?'':'<div class="cols"><div><h2>Request</h2><div class="kv">'+kv(d.request.headers)+'</div>'+body(d.request)+'</div><div><h2>Response</h2><div class="kv">'+kv(d.response.headers)+'</div>'+body(d.response)+'</div></div>');
-    if(d.kind==='http'){$('replayBtn').onclick=replay;$('curlBtn').onclick=function(){copy(curl(cur));$('curlBtn').textContent='Copied';setTimeout(function(){$('curlBtn').textContent='Copy as curl'},1000)}}
+    if(d.kind==='http'){$('replayBtn').onclick=replay;$('curlBtn').onclick=function(){try{copy(curl(cur));$('curlBtn').textContent='Copied';setTimeout(function(){$('curlBtn').textContent='Copy as curl'},1000)}catch(e){$('replayOut').innerHTML='<div class="err">'+esc(e.message)+'</div>'}}}
     el.scrollIntoView({block:'nearest'});
-  }).catch(function(e){var el=$('detail');el.classList.remove('hide');el.innerHTML='<div class="err">'+esc(e.message)+'</div>'});
+  }).catch(function(e){if(request!==detailRequest||selected!==id)return;var el=$('detail');el.classList.remove('hide');el.innerHTML='<div class="err">'+esc(e.message)+'</div>'});
 }
 function q1(s){return"'"+String(s).replace(/'/g,"'\\''")+"'"}
 function curl(d){
-  var s='curl -i -X '+q1(d.method||'GET')+' '+q1('http://'+d.local+d.path);
-  var skip={'content-length':1,'connection':1,'accept-encoding':1,'x-forwarded-for':1,'x-forwarded-proto':1,'x-forwarded-host':1};
-  Object.keys(d.request.headers||{}).forEach(function(k){if(!skip[k.toLowerCase()])d.request.headers[k].forEach(function(v){s+=' -H '+q1(k+': '+v)})});
-  if(d.request.body)s+=' --data-binary '+q1(d.request.body);
+  if(d.request.binary||d.request.truncated)throw new Error('This request body cannot be exported faithfully because it is binary or incomplete.');
+  var headers=d.request.headers||{},names={};
+  Object.keys(headers).forEach(function(k){names[k.toLowerCase()]=true;if(k.toLowerCase()==='content-encoding'&&headers[k].some(function(v){return v.trim()&&v.toLowerCase()!=='identity'}))throw new Error('Encoded request bodies cannot be exported from the decoded preview.');});
+  var s='curl -i -X '+q1(d.method||'GET')+' --globoff --path-as-is '+q1('http://'+d.local+d.path);
+  var skip={'content-length':1,'connection':1,'proxy-connection':1,'keep-alive':1,'proxy-authenticate':1,'proxy-authorization':1,'te':1,'trailer':1,'transfer-encoding':1,'upgrade':1,'accept-encoding':1,'x-forwarded-for':1,'x-forwarded-proto':1,'x-forwarded-host':1};
+  Object.keys(headers).forEach(function(k){if(k.toLowerCase()==='connection')headers[k].forEach(function(v){v.split(',').forEach(function(f){skip[f.trim().toLowerCase()]=1})})});
+  if(d.host){s+=' -H '+q1('Host: '+d.host);skip.host=1}
+  if(!names['user-agent'])s+=' -H '+q1('User-Agent:');
+  if(!names.accept)s+=' -H '+q1('Accept:');
+  if(d.request.body&&!names['content-type'])s+=' -H '+q1('Content-Type:');
+  Object.keys(d.request.headers||{}).forEach(function(k){if(!Object.prototype.hasOwnProperty.call(skip,k.toLowerCase()))d.request.headers[k].forEach(function(v){s+=' -H '+(v===''?q1(k+';'):q1(k+': '+v))})});
+  if(d.request.body)s+=' --data-raw '+q1(d.request.body);
   return s;
 }
 function replay(){

@@ -113,4 +113,5 @@ func (b *bodyChunks) free() {
 		freeBodyChunk(chunk)
 	}
 	b.chunks = nil
+	b.size = 0
 }

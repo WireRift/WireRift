@@ -46,13 +46,14 @@ func (w *edgeMetricWriter) Write(data []byte) (int, error) {
 	return w.ResponseWriter.Write(data)
 }
 
-func (w *edgeMetricWriter) Flush() {
+func (w *edgeMetricWriter) Flush() { _ = w.FlushError() }
+
+// FlushError preserves errors exposed by the underlying response writer.
+func (w *edgeMetricWriter) FlushError() error {
 	if !w.wroteHeader {
 		w.WriteHeader(http.StatusOK)
 	}
-	if flusher, ok := w.ResponseWriter.(http.Flusher); ok {
-		flusher.Flush()
-	}
+	return http.NewResponseController(w.ResponseWriter).Flush()
 }
 
 func (w *edgeMetricWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {

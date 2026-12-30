@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -53,6 +54,7 @@ func watchTokenFile(ctx context.Context, mgr *auth.Manager, srv sessionCloser, p
 type stamp struct {
 	mod  time.Time
 	size int64
+	hash [sha256.Size]byte
 }
 
 // fileStamp identifies a version of the file; a missing file has the zero stamp.
@@ -61,7 +63,11 @@ func fileStamp(path string) stamp {
 	if err != nil {
 		return stamp{}
 	}
-	return stamp{fi.ModTime(), fi.Size()}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return stamp{}
+	}
+	return stamp{mod: fi.ModTime(), size: fi.Size(), hash: sha256.Sum256(data)}
 }
 
 func reloadTokens(mgr *auth.Manager, srv sessionCloser, path string, logger *slog.Logger) {

@@ -190,6 +190,16 @@ func checkCertDir(r *diag.Report, dir string) {
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 		parent := filepath.Dir(filepath.Clean(dir))
+		for {
+			if _, err := os.Stat(parent); !errors.Is(err, os.ErrNotExist) {
+				break
+			}
+			next := filepath.Dir(parent)
+			if next == parent {
+				break
+			}
+			parent = next
+		}
 		if !writableDir(parent) {
 			r.Add(diag.Fail, "Certificate dir", fmt.Sprintf("%s does not exist and %s is not writable", dir, parent), "create it or choose -cert-dir")
 			return

@@ -48,10 +48,11 @@ func (w *inspectResponseWriter) Write(b []byte) (int, error) {
 func (w *inspectResponseWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 // Flush implements http.Flusher for streaming response support.
-func (w *inspectResponseWriter) Flush() {
-	if f, ok := w.ResponseWriter.(http.Flusher); ok {
-		f.Flush()
-	}
+func (w *inspectResponseWriter) Flush() { _ = w.FlushError() }
+
+// FlushError preserves errors exposed by the underlying response writer.
+func (w *inspectResponseWriter) FlushError() error {
+	return http.NewResponseController(w.ResponseWriter).Flush()
 }
 
 // Hijack implements http.Hijacker so WebSocket upgrades work through the wrapper.
@@ -192,6 +193,10 @@ func (s *Server) ReplayRequestAs(logID, accountID string) (*RequestLog, error) {
 		return nil, fmt.Errorf("request log not found: %s", logID)
 	}
 
+	if original.ReqSize != 0 {
+		return nil, fmt.Errorf("request body was not captured, so this request cannot be replayed faithfully")
+	}
+
 	// Find the tunnel
 	tunnel, ok := s.getTunnelByID(original.TunnelID)
 	if !ok {
@@ -265,10 +270,7 @@ func (s *Server) ReplayRequestAs(logID, accountID string) (*RequestLog, error) {
 		return nil, fmt.Errorf("read response body: %w", err)
 	}
 
-	resHeaders := make(map[string]string)
-	for k := range resp.Header {
-		resHeaders[k] = resp.Header.Get(k)
-	}
+	resHeaders := captureHeaders(resp.Header)
 
 	replay := &RequestLog{
 		ID:         fmt.Sprintf("req_%s", generateSubdomain()),

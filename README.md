@@ -650,7 +650,7 @@ Dashboard shows live traffic at `http://localhost:4040` (Inspector tab):
 - Method, path, status, duration, client IP
 - Expandable request/response headers
 - JSON body with syntax highlighting
-- **Replay** — resend any captured request
+- **Replay** — resend a captured request (without a body: request bodies are not kept on the server)
 - **cURL export** — copy request as curl command
 
 ### API Access

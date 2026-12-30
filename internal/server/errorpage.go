@@ -3,13 +3,62 @@ package server
 import (
 	"fmt"
 	"html"
+	"mime"
 	"net/http"
+	"strconv"
 	"strings"
 )
 
 // wantsHTML reports whether the client is a browser asking for a page.
 func wantsHTML(r *http.Request) bool {
-	return r != nil && r.Method != http.MethodHead && strings.Contains(r.Header.Get("Accept"), "text/html")
+	if r == nil || r.Method == http.MethodHead {
+		return false
+	}
+	for _, line := range r.Header.Values("Accept") {
+		for _, item := range splitAccept(line) {
+			media, params, err := mime.ParseMediaType(strings.TrimSpace(item))
+			if err != nil {
+				continue
+			}
+			if !strings.EqualFold(media, "text/html") {
+				continue
+			}
+			if q, ok := params["q"]; ok {
+				quality, err := strconv.ParseFloat(q, 64)
+				if err != nil || !(quality > 0 && quality <= 1) {
+					continue
+				}
+			}
+			return true
+		}
+	}
+	return false
+}
+
+// splitAccept separates media ranges while preserving quoted parameter commas.
+func splitAccept(line string) []string {
+	var items []string
+	start := 0
+	quoted, escaped := false, false
+	for i := 0; i < len(line); i++ {
+		c := line[i]
+		if escaped {
+			escaped = false
+			continue
+		}
+		if quoted && c == '\\' {
+			escaped = true
+			continue
+		}
+		if c == '"' {
+			quoted = !quoted
+		}
+		if c == ',' && !quoted {
+			items = append(items, line[start:i])
+			start = i + 1
+		}
+	}
+	return append(items, line[start:])
 }
 
 // defaultHint returns a short explanation for common edge errors.

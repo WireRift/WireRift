@@ -11,11 +11,13 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/wirerift/wirerift/internal/client"
@@ -49,6 +51,8 @@ type Manager struct {
 	lastErr     string
 	remembered  bool // the token is stored on disk
 	connecting  bool // a Connect is in flight (it has not stored its client yet)
+	connectID   uint64
+	pending     *client.Client
 
 	smu sync.Mutex // serializes read-modify-write cycles on the settings file
 
@@ -175,10 +179,15 @@ func (m *Manager) Connect(server, token string, remember bool) error {
 		return errors.New("token is required")
 	}
 	m.connecting = true
+	m.connectID++
+	attempt := m.connectID
 	m.mu.Unlock()
 	defer func() {
 		m.mu.Lock()
-		m.connecting = false
+		if m.connectID == attempt {
+			m.connecting = false
+			m.pending = nil
+		}
 		m.mu.Unlock()
 	}()
 
@@ -186,24 +195,47 @@ func (m *Manager) Connect(server, token string, remember bool) error {
 	cfg.ServerAddr, cfg.Token, cfg.Reconnect = server, token, true
 	cfg.OnExchange, cfg.CaptureBody = m.record, captureBody
 	c := client.New(cfg, m.logger)
+	m.mu.Lock()
+	if m.connectID != attempt {
+		m.mu.Unlock()
+		_ = c.Close()
+		return errors.New("connection cancelled")
+	}
+	m.pending = c
+	m.mu.Unlock()
 	if err := c.Connect(); err != nil {
 		m.mu.Lock()
-		m.lastErr = err.Error()
+		if m.connectID == attempt {
+			m.lastErr = err.Error()
+		}
 		m.mu.Unlock()
+		_ = c.Close()
 		return err
 	}
 
-	m.mu.Lock()
-	m.cl, m.server, m.token, m.connectedAt, m.lastErr, m.remembered = c, server, token, time.Now(), "", remember
-	m.mu.Unlock()
 	m.smu.Lock()
 	defer m.smu.Unlock()
+	m.mu.Lock()
+	if m.connectID != attempt {
+		m.mu.Unlock()
+		_ = c.Close()
+		return errors.New("connection cancelled")
+	}
 	saved := m.settings.Load()
+	// Only a token to store or to erase is worth refusing the connection for.
+	mustSave := remember || saved.Token != ""
 	saved.Server, saved.Token = server, ""
 	if remember {
 		saved.Token = token
 	}
-	_ = m.settings.Save(saved)
+	if err := m.settings.Save(saved); err != nil && mustSave {
+		m.mu.Unlock()
+		_ = c.Close()
+		return fmt.Errorf("cannot save connection settings: %w", err)
+	}
+	remembered := remember && m.settings != nil && m.settings.path != ""
+	m.cl, m.server, m.token, m.connectedAt, m.lastErr, m.remembered = c, server, token, time.Now(), "", remembered
+	m.mu.Unlock()
 	return nil
 }
 
@@ -211,9 +243,14 @@ func (m *Manager) Connect(server, token string, remember bool) error {
 // traffic stays for inspection.
 func (m *Manager) Disconnect() {
 	m.mu.Lock()
-	c := m.cl
+	c, pending := m.cl, m.pending
+	m.connectID++
+	m.connecting, m.pending = false, nil
 	m.cl, m.lastErr = nil, ""
 	m.mu.Unlock()
+	if pending != nil && pending != c {
+		_ = pending.Close()
+	}
 	if c != nil {
 		_ = c.Close()
 	}
@@ -261,6 +298,9 @@ func LocalAddress(s string) (string, error) {
 	port, err := strconv.Atoi(portStr)
 	if err != nil || port < 1 || port > 65535 {
 		return "", errors.New("local port must be between 1 and 65535")
+	}
+	if addr, err := netip.ParseAddr(host); err == nil && addr.Is6() && addr.Zone() != "" {
+		return net.JoinHostPort(host, strconv.Itoa(port)), nil
 	}
 	for _, r := range host {
 		if !(r == '.' || r == '-' || r == '_' || r == ':' || r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z') {
@@ -337,6 +377,9 @@ func httpOptions(spec TunnelSpec, opts []client.HTTPOption) ([]client.HTTPOption
 			if ip = strings.TrimSpace(ip); ip != "" {
 				ips = append(ips, ip)
 			}
+		}
+		if len(ips) == 0 {
+			return nil, errors.New("IP allow-list must contain an address or CIDR range")
 		}
 		opts = append(opts, client.WithAllowedIPs(ips))
 	}
@@ -475,6 +518,15 @@ func message(h http.Header, body []byte, truncated bool) Message {
 			body = plain
 		}
 	}
+	if msg.Truncated && !utf8.Valid(body) {
+		start := len(body) - 1
+		for start > 0 && len(body)-start < utf8.UTFMax && !utf8.RuneStart(body[start]) {
+			start--
+		}
+		if !utf8.FullRune(body[start:]) && utf8.Valid(body[:start]) {
+			body = body[:start]
+		}
+	}
 	if isText(body) {
 		msg.Body = string(body)
 	} else {
@@ -484,7 +536,7 @@ func message(h http.Header, body []byte, truncated bool) Message {
 }
 
 // gunzipPrefix returns the decoded prefix and whether it hit the preview
-// limit with more data available. A nil prefix keeps the original body.
+// limit with more data available or decoding ended prematurely. A nil prefix keeps the original body.
 func gunzipPrefix(b []byte) ([]byte, bool) {
 	zr, err := gzip.NewReader(bytes.NewReader(b))
 	if err != nil {
@@ -498,7 +550,7 @@ func gunzipPrefix(b []byte) ([]byte, bool) {
 	if len(plain) > limit {
 		return plain[:limit], true
 	}
-	return plain, false
+	return plain, err != nil
 }
 
 // isText reports whether b is valid UTF-8 without control characters (other
@@ -508,7 +560,7 @@ func isText(b []byte) bool {
 		return false
 	}
 	for _, r := range string(b) {
-		if r < 0x20 && r != '\n' && r != '\r' && r != '\t' {
+		if unicode.IsControl(r) && r != '\n' && r != '\r' && r != '\t' {
 			return false
 		}
 	}
@@ -527,6 +579,7 @@ type ReplayResult struct {
 var hopByHop = map[string]bool{
 	"Connection": true, "Proxy-Connection": true, "Keep-Alive": true, "Te": true, "Trailer": true,
 	"Transfer-Encoding": true, "Upgrade": true, "Content-Length": true,
+	"Proxy-Authorization": true, "Proxy-Authenticate": true,
 }
 
 // Replay sends a captured HTTP request again, straight to the local service
@@ -543,12 +596,26 @@ func (m *Manager) Replay(id uint64) (ReplayResult, error) {
 		return ReplayResult{}, errors.New("the request body was longer than what is kept, so it cannot be replayed faithfully")
 	}
 	u := url.URL{Scheme: "http", Host: ex.LocalAddr}
-	req, err := http.NewRequest(ex.Method, u.String()+ex.Path, bytes.NewReader(ex.ReqBody))
+	target := ex.Path
+	if target == "*" {
+		target = "/"
+	}
+	req, err := http.NewRequest(ex.Method, u.String()+target, bytes.NewReader(ex.ReqBody))
 	if err != nil {
 		return ReplayResult{}, fmt.Errorf("cannot rebuild the request: %w", err)
 	}
+	if ex.Path == "*" {
+		req.URL.Path = "*"
+	}
+	connectionFields := make(map[string]bool)
+	for _, line := range ex.ReqHeader.Values("Connection") {
+		for _, field := range strings.Split(line, ",") {
+			connectionFields[http.CanonicalHeaderKey(strings.TrimSpace(field))] = true
+		}
+	}
 	for k, vs := range ex.ReqHeader {
-		if hopByHop[http.CanonicalHeaderKey(k)] {
+		key := http.CanonicalHeaderKey(k)
+		if hopByHop[key] || connectionFields[key] {
 			continue
 		}
 		for _, v := range vs {
@@ -570,6 +637,7 @@ func (m *Manager) Replay(id uint64) (ReplayResult, error) {
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, replayLimit+1))
+	res.Millis = time.Since(start).Milliseconds()
 	if err != nil {
 		res.Error = err.Error()
 	}

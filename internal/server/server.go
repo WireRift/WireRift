@@ -253,6 +253,7 @@ type Server struct {
 	persistenceErrors   atomic.Uint64
 
 	// Administrator view: activity log, rolling history, published dashboard
+	stateRestore   sync.Once // saved dashboard state is initialization, even if Start retries
 	events         eventLog
 	history        historyRing
 	dashboardRoute atomic.Pointer[dashboardRoute]
@@ -512,7 +513,7 @@ func (s *Server) Start() error {
 	s.nextPort.Store(int32(portStart - 1)) //nolint:gosec // validated port numbers are <= 65535
 
 	s.loadHeld()
-	s.loadState()
+	s.stateRestore.Do(s.loadState)
 
 	// Start control plane listener
 	if err := s.startControlListener(); err != nil {
@@ -1254,7 +1255,7 @@ func (s *Server) createTCPTunnel(m *mux.Mux, session *Session, req *proto.Tunnel
 		SessionID:  session.ID,
 		AccountID:  session.AccountID,
 		Port:       port,
-		PublicURL:  "tcp://" + s.config.Domain + ":" + strconv.Itoa(port),
+		PublicURL:  "tcp://" + net.JoinHostPort(s.config.Domain, strconv.Itoa(port)),
 		LocalAddr:  req.LocalAddr,
 		AllowedIPs: req.AllowedIPs,
 		CreatedAt:  time.Now(),

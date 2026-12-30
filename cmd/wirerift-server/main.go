@@ -58,6 +58,7 @@ func normalizeArgs(args []string) []string {
 				}
 			}
 		} else if a == "--" {
+			flags = append(flags, "--")
 			positional = append(positional, args[i+1:]...)
 			break
 		} else {
