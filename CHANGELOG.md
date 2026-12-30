@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.30.7] - 2026-12-30
+
+### Fixed
+- `wirerift ui`: replaying a request that had no `User-Agent` no longer adds Go's own, so the local app sees the same request as before.
+
 ## [1.30.6] - 2026-12-30
 
 ### Fixed
