@@ -555,6 +555,10 @@ func (m *Manager) Replay(id uint64) (ReplayResult, error) {
 			req.Header.Add(k, v)
 		}
 	}
+	// Preserve the visitor's missing User-Agent instead of adding Go's default.
+	if _, ok := req.Header["User-Agent"]; !ok {
+		req.Header["User-Agent"] = []string{""}
+	}
 	req.Host = ex.Host
 	start := time.Now()
 	hc := &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}

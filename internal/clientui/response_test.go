@@ -4,7 +4,9 @@ import (
 	"bufio"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"testing"
@@ -50,5 +52,44 @@ func TestGzipPreviewLimit(t *testing.T) {
 		if len(got.Body) != limit || got.Truncated != (size > limit) {
 			t.Errorf("decoded %d bytes: displayed %d, truncated=%t", size, len(got.Body), got.Truncated)
 		}
+	}
+}
+
+func TestReplayDoesNotInventUserAgent(t *testing.T) {
+	seen := make(chan string, 2)
+	tr := &http.Transport{DisableKeepAlives: true, DialContext: func(context.Context, string, string) (net.Conn, error) {
+		a, b := net.Pipe()
+		go func() {
+			defer b.Close()
+			req, err := http.ReadRequest(bufio.NewReader(b))
+			if err != nil {
+				seen <- "PARSE ERROR"
+				return
+			}
+			seen <- req.Header.Get("User-Agent")
+			req.Body.Close()
+			_, _ = io.WriteString(b, "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+		}()
+		return a, nil
+	}}
+	old := http.DefaultTransport
+	http.DefaultTransport = tr
+	defer func() { http.DefaultTransport = old; tr.CloseIdleConnections() }()
+	m := NewManager(client.DefaultConfig(), nil, nil)
+	replay := func(h http.Header) string {
+		m.record(client.Exchange{Kind: "http", Method: "GET", Path: "/", LocalAddr: "example.invalid:80", ReqHeader: h})
+		rows, _ := m.Traffic(0)
+		r, e := m.Replay(rows[len(rows)-1].ID)
+		if e != nil || r.Error != "" || r.Status != 200 {
+			t.Fatal("replay", e, r)
+		}
+		return <-seen
+	}
+	if got := replay(http.Header{"User-Agent": {"Recorded-Agent"}}); got != "Recorded-Agent" {
+		t.Fatal("control", got)
+	}
+	got := replay(nil)
+	if got != "" {
+		t.Errorf("replay invented User-Agent %q", got)
 	}
 }
