@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.30.6] - 2026-12-30
+
 ### Fixed
 - HTTP trailers sent by the local app reach the visitor, including ones it did not announce in advance.
 - A WebSocket request whose `Connection` header is split over several lines is recognised.
@@ -17,6 +19,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `wirerift ui`: a response that breaks off is shown with an error, in the traffic list and in a replay, and a shortened preview of a compressed body is marked as such.
 - `wirerift ui`: preset names may have 40 characters in any language; accented letters used to count double.
 - Client library: `WithHeaders` and `WithAllowedIPs` copy their values, so changing them later no longer alters the tunnel after a reconnect.
+- `wirerift.yaml`: keys after the `tunnels:` list, such as `server` and `token`, are read; they used to be refused. Escapes in quoted values follow YAML (`"a\"b"`, `'it''s'`), so a backslash in double quotes that forms an escape, such as `"\n"`, must be doubled or put in single quotes.
+- CLI: arguments after `--` that start with a dash are no longer taken for options, `config show` finds `wirerift.json`, asking for help ends with exit code 0, and `list` reports an invalid address instead of crashing and an oversized answer instead of cutting it off.
+- `wirerift-backup`: a key or an archive inside the state directory is refused also when the path leads there through a link.
+- `wirerift ui`: a request with extra data after its JSON body is refused.
+- Local development CA: an expired CA or certificate is reported instead of being used.
 
 ## [1.30.5] - 2026-12-27
 
