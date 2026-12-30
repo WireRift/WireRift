@@ -364,6 +364,10 @@ func namePermitted(name string) bool {
 // IssueLeaf issues a server certificate for names (DNS names, "*.x" wildcards
 // and loopback IPs). Names outside the permitted namespace are rejected.
 func (ca *LocalCA) IssueLeaf(names []string) (*tls.Certificate, error) {
+	now := time.Now()
+	if now.Before(ca.Cert.NotBefore) || !now.Before(ca.Cert.NotAfter) {
+		return nil, errors.New("local CA certificate is outside its validity period")
+	}
 	if len(names) == 0 {
 		return nil, errors.New("no names given")
 	}
@@ -482,7 +486,7 @@ func (p *LeafProvider) certFor(host string) (*tls.Certificate, error) {
 	if c, ok := p.certs[host]; ok {
 		// A leaf capped at the CA's own expiry cannot be renewed into anything
 		// longer, so only renew while a longer-lived one is possible.
-		if time.Until(c.Leaf.NotAfter) > localLeafRenewal || !c.Leaf.NotAfter.Before(p.ca.Cert.NotAfter) {
+		if time.Now().Before(c.Leaf.NotAfter) && (time.Until(c.Leaf.NotAfter) > localLeafRenewal || !c.Leaf.NotAfter.Before(p.ca.Cert.NotAfter)) {
 			return c, nil
 		}
 	}

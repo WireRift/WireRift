@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -141,7 +142,12 @@ func writeErr(w http.ResponseWriter, code int, msg string) {
 }
 
 func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(v); err != nil {
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10))
+	if err := decoder.Decode(v); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid request body")
+		return false
+	}
+	if err := decoder.Decode(&struct{}{}); err != io.EOF {
 		writeErr(w, http.StatusBadRequest, "invalid request body")
 		return false
 	}

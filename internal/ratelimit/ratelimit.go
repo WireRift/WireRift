@@ -33,6 +33,9 @@ func (l *Limiter) Allow() bool {
 
 // AllowN attempts to take n tokens. Returns true if successful.
 func (l *Limiter) AllowN(n int) bool {
+	if n < 0 {
+		return false
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
@@ -79,6 +82,9 @@ func (l *Limiter) Reserve() time.Duration {
 
 // ReserveN reserves n tokens without consuming them.
 func (l *Limiter) ReserveN(n int) time.Duration {
+	if n < 0 {
+		return 0
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
@@ -99,7 +105,11 @@ func (l *Limiter) ReserveN(n int) time.Duration {
 	}
 
 	deficit := float64(n) - l.tokens
-	waitDuration := time.Duration(deficit / l.rate * float64(time.Second))
+	wait := deficit / l.rate * float64(time.Second)
+	if l.rate <= 0 || wait >= float64(time.Duration(1<<63-1)) {
+		return time.Duration(1<<63 - 1)
+	}
+	waitDuration := time.Duration(wait)
 
 	return waitDuration
 }
@@ -122,6 +132,12 @@ func (l *Limiter) Burst() int {
 func (l *Limiter) SetRate(rate float64) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	now := time.Now()
+	l.tokens += now.Sub(l.lastUpdate).Seconds() * l.rate
+	if l.tokens > float64(l.burst) {
+		l.tokens = float64(l.burst)
+	}
+	l.lastUpdate = now
 	l.rate = rate
 }
 

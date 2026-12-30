@@ -108,6 +108,20 @@ func ensurePathOutside(root, candidate, label string) error {
 	if err != nil {
 		return fmt.Errorf("resolve %s: %w", label, err)
 	}
+	rootAbs, err = filepath.EvalSymlinks(rootAbs)
+	if err != nil {
+		return fmt.Errorf("resolve source links: %w", err)
+	}
+	resolvedCandidate, err := filepath.EvalSymlinks(candidateAbs)
+	if errors.Is(err, os.ErrNotExist) {
+		var parent string
+		parent, err = filepath.EvalSymlinks(filepath.Dir(candidateAbs))
+		resolvedCandidate = filepath.Join(parent, filepath.Base(candidateAbs))
+	}
+	if err != nil {
+		return fmt.Errorf("resolve %s links: %w", label, err)
+	}
+	candidateAbs = resolvedCandidate
 	rel, err := filepath.Rel(rootAbs, candidateAbs)
 	if err != nil {
 		return fmt.Errorf("compare source and %s: %w", label, err)

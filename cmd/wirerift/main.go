@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -29,7 +30,7 @@ var (
 )
 
 func main() {
-	if err := run(os.Args); err != nil {
+	if err := run(os.Args); err != nil && !errors.Is(err, flag.ErrHelp) {
 		fmt.Fprintf(os.Stderr, "%v\n", err)
 		os.Exit(1)
 	}
@@ -184,6 +185,7 @@ func normalizeArgs(args []string) []string {
 			}
 		} else if a == "--" {
 			// Everything after -- is positional
+			flags = append(flags, "--")
 			positional = append(positional, args[i+1:]...)
 			break
 		} else {
@@ -680,6 +682,7 @@ func loadYAMLConfig(data []byte, cfg *ConfigFile) (*ConfigFile, error) {
 	tunnelIdx := -1
 
 	for lineNo, line := range lines {
+		topLevel := len(line) > 0 && line[0] != ' ' && line[0] != '\t'
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
@@ -688,6 +691,10 @@ func loadYAMLConfig(data []byte, cfg *ConfigFile) (*ConfigFile, error) {
 		if line == "tunnels:" {
 			currentSection = "tunnels"
 			continue
+		}
+
+		if topLevel && !strings.HasPrefix(line, "- ") {
+			currentSection = ""
 		}
 
 		if currentSection == "tunnels" && strings.HasPrefix(line, "- ") {
@@ -978,7 +985,10 @@ func doList(args []string) error {
 	}
 	url := base + "/api/tunnels"
 
-	req, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, url, nil)
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, url, nil)
+	if err != nil {
+		return fmt.Errorf("invalid dashboard URL: %w", err)
+	}
 	if opts.token != "" {
 		req.Header.Set("Authorization", "Bearer "+opts.token)
 	}
@@ -990,9 +1000,14 @@ func doList(args []string) error {
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024))
+	const maxListResponseSize = 4 * 1024 * 1024
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxListResponseSize+1))
 	if err != nil {
 		return fmt.Errorf("failed to read response: %v", err)
+	}
+
+	if len(body) > maxListResponseSize {
+		return fmt.Errorf("dashboard response exceeds %d bytes", maxListResponseSize)
 	}
 
 	if resp.StatusCode != http.StatusOK {
@@ -1063,6 +1078,11 @@ func doConfig(args []string) error {
 func showConfig() {
 	configFile := "wirerift.yaml"
 	if _, err := os.Stat(configFile); os.IsNotExist(err) {
+		if _, err := os.Stat("wirerift.json"); err == nil {
+			configFile = "wirerift.json"
+		}
+	}
+	if _, err := os.Stat(configFile); os.IsNotExist(err) {
 		fmt.Println("No configuration file found.")
 		fmt.Println("Run 'wirerift config init' to create one.")
 		return
@@ -1118,8 +1138,25 @@ tunnels:
 func stripYAMLValue(raw string) string {
 	v := strings.TrimSpace(raw)
 	if v != "" && (v[0] == '"' || v[0] == '\'') {
-		if end := strings.IndexByte(v[1:], v[0]); end >= 0 {
-			return v[1 : end+1]
+		for i := 1; i < len(v); i++ {
+			if v[0] == '"' && v[i] == '\\' {
+				i++
+				continue
+			}
+			if v[i] != v[0] {
+				continue
+			}
+			if v[0] == '\'' && i+1 < len(v) && v[i+1] == '\'' {
+				i++
+				continue
+			}
+			if v[0] == '\'' {
+				return strings.ReplaceAll(v[1:i], "''", "'")
+			}
+			if decoded, err := strconv.Unquote(v[:i+1]); err == nil {
+				return decoded
+			}
+			return v[1:i]
 		}
 	} else if idx := strings.Index(v, " #"); idx >= 0 {
 		v = strings.TrimSpace(v[:idx])
