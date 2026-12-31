@@ -25,10 +25,10 @@ type Exchange struct {
 	Path      string // request URI (path and query)
 	Host      string // the Host header the visitor used
 	Remote    string // the visitor's address when the server passed it on
-	Status    int    // HTTP status; 502 when the local service did not answer
+	Status    int    // HTTP status; 502 when the local service did not answer, 0 when the visitor left before it did
 	BytesIn   int64  // visitor -> local service (body bytes for HTTP)
 	BytesOut  int64  // local service -> visitor
-	Error     string // why the local service could not be reached, if so
+	Error     string // why the local service could not be reached or its answer broke off, if so
 
 	ReqHeader  http.Header
 	RespHeader http.Header
@@ -85,6 +85,7 @@ type capture struct {
 	limit     int
 	n         int64
 	truncated bool
+	err       error // why reading ended early
 }
 
 func (c *capture) add(p []byte) {
@@ -118,6 +119,11 @@ func (b *captureBody) Read(p []byte) (int, error) {
 	n, err := b.ReadCloser.Read(p)
 	if n > 0 {
 		b.cap.add(p[:n])
+	}
+	if err != nil && err != io.EOF {
+		b.cap.mu.Lock()
+		b.cap.err = err
+		b.cap.mu.Unlock()
 	}
 	return n, err
 }
@@ -163,12 +169,23 @@ func (r *recorder) wrapResponse(resp *http.Response) {
 	}
 }
 
-// finish delivers the exchange; err is why the local service did not answer.
-func (r *recorder) finish(err error) {
-	if err != nil {
-		r.ex.Status = http.StatusBadGateway
-		r.ex.Error = err.Error()
+// unanswered notes why the local service did not answer.
+func (r *recorder) unanswered(err error) {
+	r.ex.Status = http.StatusBadGateway
+	r.ex.Error = err.Error()
+}
+
+// bodyFailed notes that the local service's answer broke off, if it did.
+func (r *recorder) bodyFailed() {
+	r.rspCap.mu.Lock()
+	defer r.rspCap.mu.Unlock()
+	if r.rspCap.err != nil {
+		r.ex.Error = r.rspCap.err.Error()
 	}
+}
+
+// finish delivers the exchange.
+func (r *recorder) finish() {
 	r.ex.Duration = time.Since(r.ex.Time)
 	r.ex.ReqBody, r.ex.BytesIn, r.ex.ReqTruncated = r.reqCap.result()
 	r.ex.RespBody, r.ex.BytesOut, r.ex.RespTruncated = r.rspCap.result()

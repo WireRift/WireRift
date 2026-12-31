@@ -190,6 +190,9 @@ func New(config Config, logger *slog.Logger) *Client {
 			MaxIdleConns:          100,
 			MaxIdleConnsPerHost:   10,
 			IdleConnTimeout:       90 * time.Second,
+			// Relay what the visitor asked for: Go would otherwise request gzip
+			// by itself and unpack the answer, which loses its Content-Length.
+			DisableCompression: true,
 		},
 	}
 	return c
@@ -1194,7 +1197,12 @@ func (c *Client) handleHTTPStream(stream *mux.Stream) {
 		rec = c.beginExchange(tunnel, req)
 	}
 	keepNoUserAgent(req)
-	req = req.WithContext(c.ctx)
+	// End the local request when the visitor goes away, also while neither side
+	// has anything to send (a quiet event stream, a long poll).
+	ctx, cancel := context.WithCancel(c.ctx)
+	defer cancel()
+	stream.OnReset(cancel)
+	req = req.WithContext(ctx)
 	req.URL.Scheme = "http"
 	req.URL.Host = tunnel.LocalAddr
 	req.RequestURI = ""
@@ -1202,7 +1210,10 @@ func (c *Client) handleHTTPStream(stream *mux.Stream) {
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
 		if rec != nil {
-			defer rec.finish(err)
+			if !stream.IsClosed() { // else the visitor left before the answer
+				rec.unanswered(err)
+			}
+			defer rec.finish()
 		}
 		// The local app did not answer. The port is deliberately not shown:
 		// the visitor is on the public internet.
@@ -1213,7 +1224,12 @@ func (c *Client) handleHTTPStream(stream *mux.Stream) {
 
 	if rec != nil {
 		rec.wrapResponse(resp)
-		defer func() { rec.finish(err) }()
+		defer func() {
+			if !stream.IsClosed() {
+				rec.bodyFailed()
+			}
+			rec.finish()
+		}()
 	}
 
 	// Keep a shared map so trailers discovered while reading the body are
@@ -1223,7 +1239,7 @@ func (c *Client) handleHTTPStream(stream *mux.Stream) {
 	}
 
 	// Write response back through stream
-	err = resp.Write(stream)
+	_ = resp.Write(stream)
 }
 
 // keepNoUserAgent stops the Go HTTP stack from inventing a User-Agent for a

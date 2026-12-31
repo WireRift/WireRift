@@ -51,6 +51,7 @@ type Stream struct {
 	remoteAddr string
 	protocol   string
 	tunnelID   string
+	onReset    func() // see OnReset
 }
 
 // newStream creates a new stream.
@@ -93,6 +94,30 @@ func (s *Stream) SetMetadata(remoteAddr, protocol, tunnelID string) {
 	s.remoteAddr = remoteAddr
 	s.protocol = protocol
 	s.tunnelID = tunnelID
+}
+
+// OnReset registers fn to run once when the stream is reset by either side or
+// cut off with its connection, or right away if that has already happened. It
+// lets the owner stop work that is not reading or writing the stream. fn must
+// not block: it may run on the connection's read loop.
+func (s *Stream) OnReset(fn func()) {
+	s.metaMu.Lock()
+	s.onReset = fn
+	s.metaMu.Unlock()
+	if s.state.Load() == streamStateReset {
+		s.notifyReset()
+	}
+}
+
+// notifyReset runs the OnReset function, once. Call it after storing the state.
+func (s *Stream) notifyReset() {
+	s.metaMu.Lock()
+	fn := s.onReset
+	s.onReset = nil
+	s.metaMu.Unlock()
+	if fn != nil {
+		fn()
+	}
 }
 
 // Read reads data from the stream. Blocks until data is available or stream is closed.
@@ -295,6 +320,7 @@ func (s *Stream) Reset() error {
 	// Wake local readers and writers blocked on this stream: they must see the
 	// reset now, not whenever the peer happens to send something.
 	s.wake()
+	s.notifyReset()
 
 	// Send reset frame (non-blocking, ignore error if mux is closed)
 	select {
@@ -398,6 +424,7 @@ func (s *Stream) onResetFrame() {
 	s.state.Store(streamStateReset)
 	defer s.cleanup()
 	s.wake()
+	s.notifyReset()
 }
 
 // onMuxClosed is called when the whole connection goes away. A stream whose
@@ -415,6 +442,7 @@ func (s *Stream) onMuxClosed() {
 		if s.state.CompareAndSwap(state, streamStateReset) {
 			defer s.cleanup()
 			s.wake()
+			s.notifyReset()
 			return
 		}
 	}

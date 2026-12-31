@@ -218,7 +218,7 @@ function renderTraffic(){
     var text=(label+' '+(r.path||'')+' '+(r.remote||'')+' '+(r.tunnel||'')).toLowerCase();
     if(q&&text.indexOf(q)<0)continue;
     n++;
-    h+='<tr class="x'+(r.id===selected?' sel':'')+'" data-id="'+r.id+'"><td class="m">'+ft(r.time)+'</td><td class="meth">'+esc(label)+'</td><td class="m p" title="'+esc(r.path||'')+'">'+esc(r.path||(r.kind==='tcp'?'connection':''))+'</td><td class="'+sc(r)+'">'+(r.error?'unreachable':(r.status||'-'))+'</td><td>'+r.ms+'</td><td>'+fb(r.bytes_in)+'</td><td>'+fb(r.bytes_out)+'</td><td class="m">'+esc(r.remote||'')+'</td></tr>';
+    h+='<tr class="x'+(r.id===selected?' sel':'')+'" data-id="'+r.id+'"><td class="m">'+ft(r.time)+'</td><td class="meth">'+esc(label)+'</td><td class="m p" title="'+esc(r.path||'')+'">'+esc(r.path||(r.kind==='tcp'?'connection':''))+'</td><td class="'+sc(r)+'">'+(r.error?(!r.status||r.status===502?'unreachable':r.status+' cut off'):(r.status||'-'))+'</td><td>'+r.ms+'</td><td>'+fb(r.bytes_in)+'</td><td>'+fb(r.bytes_out)+'</td><td class="m">'+esc(r.remote||'')+'</td></tr>';
   }
   $('tbTraffic').innerHTML=h;$('noTraffic').classList.toggle('hide',rows.length>0);
 }
@@ -241,7 +241,7 @@ function showDetail(id){
     if(request!==detailRequest||selected!==id)return;
     cur=d;var el=$('detail');el.classList.remove('hide');
     var head=d.kind==='http'?esc(d.method)+' '+esc(d.path):(d.kind==='tcp'?'TCP connection':'WebSocket '+esc(d.path));
-    var st=d.error?'<span class="s5">local service unreachable: '+esc(d.error)+'</span>':(d.status?'<span class="'+sc(d)+'">'+d.status+'</span>':'');
+    var st=d.error?'<span class="s5">'+(!d.status||d.status===502?'local service unreachable: ':d.status+', the answer broke off: ')+esc(d.error)+'</span>':(d.status?'<span class="'+sc(d)+'">'+d.status+'</span>':'');
     el.innerHTML='<div class="ttl">'+head+' '+st+'</div><div class="note" style="margin:0 0 .75rem">'+esc(new Date(d.time).toLocaleString())+' &middot; '+d.ms+' ms &middot; '+fb(d.bytes_in)+' in, '+fb(d.bytes_out)+' out &middot; via '+esc(d.tunnel)+' &rarr; '+esc(d.local)+(d.remote?' &middot; from '+esc(d.remote):'')+'</div>'
      +(d.kind==='http'?'<div class="row" style="margin-bottom:.75rem"><button class="s" id="replayBtn">Replay to local service</button><button class="s" id="curlBtn">Copy as curl</button></div><div id="replayOut"></div>':'')
      +(d.kind==='tcp'?'':'<div class="cols"><div><h2>Request</h2><div class="kv">'+kv(d.request.headers)+'</div>'+body(d.request)+'</div><div><h2>Response</h2><div class="kv">'+kv(d.response.headers)+'</div>'+body(d.response)+'</div></div>');

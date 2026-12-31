@@ -582,6 +582,18 @@ var hopByHop = map[string]bool{
 	"Proxy-Authorization": true, "Proxy-Authenticate": true,
 }
 
+// replayTransport is the default transport without its additions: no gzip the
+// visitor did not ask for, and no proxy in front of the local service.
+func replayTransport() http.RoundTripper {
+	t, ok := http.DefaultTransport.(*http.Transport)
+	if !ok {
+		return http.DefaultTransport
+	}
+	t = t.Clone()
+	t.Proxy, t.DisableCompression, t.DisableKeepAlives = nil, true, true
+	return t
+}
+
 // Replay sends a captured HTTP request again, straight to the local service
 // (not through the tunnel), and returns what it answers.
 func (m *Manager) Replay(id uint64) (ReplayResult, error) {
@@ -628,7 +640,7 @@ func (m *Manager) Replay(id uint64) (ReplayResult, error) {
 	}
 	req.Host = ex.Host
 	start := time.Now()
-	hc := &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	hc := &http.Client{Transport: replayTransport(), Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, err := hc.Do(req)
 	res := ReplayResult{LocalAddr: ex.LocalAddr, Millis: time.Since(start).Milliseconds()}
 	if err != nil {
