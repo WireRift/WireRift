@@ -81,6 +81,7 @@ func (e *obsEnv) visit(t *testing.T, sub, method, path, body string, hdr map[str
 
 func TestExchangeReportsHTTPRequestAndResponse(t *testing.T) {
 	local := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(20 * time.Millisecond) // longer than a tick of a coarse clock (Windows), so the duration is not 0
 		b, _ := io.ReadAll(r.Body)
 		w.Header().Set("X-Local", "yes")
 		w.WriteHeader(201)
