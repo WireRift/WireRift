@@ -1582,9 +1582,14 @@ func (s *Server) proxyTCPConnection(conn net.Conn, tunnel *Tunnel, session *Sess
 	}()
 	go func() {
 		defer wg.Done()
-		n, _ := io.Copy(toConn, stream)
+		n, err := io.Copy(toConn, stream)
 		s.bytesOut.Add(n)
 		usage.bytesOut.Add(n)
+		if err != nil {
+			// The visitor is gone. A close is only a half-close to the client;
+			// a reset tells a service that keeps sending to stop.
+			_ = stream.Reset()
+		}
 		conn.Close()
 	}()
 	wg.Wait()

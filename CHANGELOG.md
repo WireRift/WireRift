@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- TCP tunnels: a service that keeps sending is disconnected as soon as its visitor cannot be reached. Before, it kept sending into the tunnel after the visitor had left.
+
 ## [1.30.8] - 2026-12-31
 
 ### Changed
