@@ -186,7 +186,7 @@ func New(config Config, logger *slog.Logger) *Client {
 		},
 		Transport: &http.Transport{
 			DialContext:           c.dialLocalHTTP,
-			ResponseHeaderTimeout: 30 * time.Second,
+			ResponseHeaderTimeout: 2 * time.Minute, // as the server waits
 			MaxIdleConns:          100,
 			MaxIdleConnsPerHost:   10,
 			IdleConnTimeout:       90 * time.Second,

@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- Client: a local app may take up to 2 minutes to start answering, as the server has allowed all along. The client gave up after 30 seconds, so a slow page or a long poll ended in "502 Bad Gateway". A replay in `wirerift ui` waits as long too.
 - `wirerift ui`: "Copy as curl" keeps the target of an `OPTIONS *` request and an explicitly empty body, and no longer lets curl add its own `Accept`, `User-Agent` or `Content-Type` in place of one that belonged to the visitor's connection.
 
 ## [1.30.10] - 2027-01-01
