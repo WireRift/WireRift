@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.30.10] - 2027-01-01
+
 ### Fixed
 - Client: when a visitor leaves, the request to the local app ends at once, also while the app has nothing to send (a quiet event stream, a long poll). Before, it stayed open until the app sent something.
 - Client: a request without `Accept-Encoding` reaches the local app without one. The client used to ask for gzip by itself and unpack the answer, so the visitor lost its `Content-Length`. A replay in `wirerift ui` no longer adds it either.
