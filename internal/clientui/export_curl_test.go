@@ -78,7 +78,7 @@ func TestExportCurlQuotesEveryInterpolation(t *testing.T) {
 	js := servedClientUIJS(t)
 	for _, want := range []string{
 		`q1(d.method||'GET')`,
-		`q1('http://'+d.local+d.path)`,
+		`q1('http://'+d.local+target)`,
 		`q1(k+': '+v)`,
 		`q1(d.request.body)`,
 	} {

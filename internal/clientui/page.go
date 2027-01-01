@@ -253,16 +253,20 @@ function q1(s){return"'"+String(s).replace(/'/g,"'\\''")+"'"}
 function curl(d){
   if(d.request.binary||d.request.truncated)throw new Error('This request body cannot be exported faithfully because it is binary or incomplete.');
   var headers=d.request.headers||{},names={};
-  Object.keys(headers).forEach(function(k){names[k.toLowerCase()]=true;if(k.toLowerCase()==='content-encoding'&&headers[k].some(function(v){return v.trim()&&v.toLowerCase()!=='identity'}))throw new Error('Encoded request bodies cannot be exported from the decoded preview.');});
-  var s='curl -i -X '+q1(d.method||'GET')+' --globoff --path-as-is '+q1('http://'+d.local+d.path);
+  Object.keys(headers).forEach(function(k){if(k.toLowerCase()==='content-encoding'&&headers[k].some(function(v){return v.trim()&&v.toLowerCase()!=='identity'}))throw new Error('Encoded request bodies cannot be exported from the decoded preview.');});
+  var hasBody=!!d.request.body||Object.keys(headers).some(function(k){return k.toLowerCase()==='content-length'&&headers[k].some(function(v){return v.trim()==='0'})});
+  var target=d.path==='*'?'/':d.path;
+  var s='curl -i -X '+q1(d.method||'GET')+' --globoff --path-as-is '+q1('http://'+d.local+target);
+  if(d.path==='*')s+=' --request-target '+q1('*');
   var skip={'content-length':1,'connection':1,'proxy-connection':1,'keep-alive':1,'proxy-authenticate':1,'proxy-authorization':1,'te':1,'trailer':1,'transfer-encoding':1,'upgrade':1,'accept-encoding':1,'x-forwarded-for':1,'x-forwarded-proto':1,'x-forwarded-host':1};
   Object.keys(headers).forEach(function(k){if(k.toLowerCase()==='connection')headers[k].forEach(function(v){v.split(',').forEach(function(f){skip[f.trim().toLowerCase()]=1})})});
+  Object.keys(headers).forEach(function(k){if(!Object.prototype.hasOwnProperty.call(skip,k.toLowerCase()))names[k.toLowerCase()]=true});
   if(d.host){s+=' -H '+q1('Host: '+d.host);skip.host=1}
   if(!names['user-agent'])s+=' -H '+q1('User-Agent:');
   if(!names.accept)s+=' -H '+q1('Accept:');
-  if(d.request.body&&!names['content-type'])s+=' -H '+q1('Content-Type:');
+  if(hasBody&&!names['content-type'])s+=' -H '+q1('Content-Type:');
   Object.keys(d.request.headers||{}).forEach(function(k){if(!Object.prototype.hasOwnProperty.call(skip,k.toLowerCase()))d.request.headers[k].forEach(function(v){s+=' -H '+(v===''?q1(k+';'):q1(k+': '+v))})});
-  if(d.request.body)s+=' --data-raw '+q1(d.request.body);
+  if(hasBody)s+=' --data-raw '+q1(d.request.body);
   return s;
 }
 function replay(){

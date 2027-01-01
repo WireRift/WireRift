@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- `wirerift ui`: "Copy as curl" keeps the target of an `OPTIONS *` request and an explicitly empty body, and no longer lets curl add its own `Accept`, `User-Agent` or `Content-Type` in place of one that belonged to the visitor's connection.
+
 ## [1.30.10] - 2027-01-01
 
 ### Fixed
